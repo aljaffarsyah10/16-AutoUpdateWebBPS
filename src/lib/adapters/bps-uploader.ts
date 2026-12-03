@@ -169,7 +169,9 @@ export class PlaywrightBpsUploadAdapter implements IBpsUploadAdapter {
   readonly name = "PLAYWRIGHT_BPS_UPLOADER";
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {
-    const webUrl = await getSetting("bps_web_url", "");
+    const webUrl =
+      (await getSetting("bps_admin_url", "")) ||
+      (await getSetting("bps_web_url", ""));
     const username = await getSetting("bps_username", "");
     const password = await getSetting("bps_password", "");
 
@@ -214,7 +216,9 @@ export class PlaywrightBpsUploadAdapter implements IBpsUploadAdapter {
       };
     }
 
-    const webUrl = await getSetting("bps_web_url", "");
+    const webUrl =
+      (await getSetting("bps_admin_url", "")) ||
+      (await getSetting("bps_web_url", ""));
     const username = await getSetting("bps_username", "");
     const password = await getSetting("bps_password", "");
 

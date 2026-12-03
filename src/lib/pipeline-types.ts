@@ -127,6 +127,14 @@ export function getMediaDownloadUrl(mediaFileId: string): string {
   return `/api/media/${mediaFileId}?download=1`;
 }
 
+export function getPostDownloadZipUrl(postId: string): string {
+  return `/api/instagram/posts/${postId}/download-zip`;
+}
+
+export function getErrorScreenshotUrl(jobId: string): string {
+  return `/api/logs/screenshots/${jobId}`;
+}
+
 export function formatFileSizeKb(bytes: number): string {
   const kb = Math.max(1, Math.round(bytes / 1024));
   return `${kb} KB`;

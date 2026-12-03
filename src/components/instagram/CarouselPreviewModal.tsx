@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  FolderArchive,
   Image as ImageIcon,
   RotateCcw,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   formatIndoDateTime,
   getMediaDownloadUrl,
   getMediaPreviewUrl,
+  getPostDownloadZipUrl,
   type IgPostItem,
 } from "@/lib/pipeline-types";
 
@@ -91,6 +93,16 @@ export function CarouselPreviewModal({
     const link = document.createElement("a");
     link.href = getMediaDownloadUrl(activeSlide.id);
     link.download = activeSlide.fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  function handleDownloadAllZip() {
+    if (!post || !hasMultipleSlides) return;
+    const link = document.createElement("a");
+    link.href = getPostDownloadZipUrl(post.id);
+    link.download = `${post.shortcode}_jpg.zip`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -283,6 +295,21 @@ export function CarouselPreviewModal({
                   aria-hidden="true"
                 />
                 <span>{isRetrying ? "Mengunduh ulang..." : "Coba unduh ulang"}</span>
+              </Button>
+            )}
+            {hasMultipleSlides && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDownloadAllZip}
+                className="gap-1.5"
+              >
+                <FolderArchive
+                  className="h-4 w-4"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>Unduh semua (.zip)</span>
               </Button>
             )}
             <Button
