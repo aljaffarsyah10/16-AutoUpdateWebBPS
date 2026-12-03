@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, Send, Save, SkipForward } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Image as ImageIcon,
+  Save,
+  Send,
+  SkipForward,
+} from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { PipelineStatusBadge } from "@/components/shared/PipelineStatusBadge";
@@ -18,9 +25,10 @@ import {
 import { Input } from "@/components/ui/input";
 import {
   formatFileSizeKb,
+  getMediaPreviewUrl,
   type BpsArticleCategory,
   type BpsPublishJobItem,
-} from "@/lib/mock-pipeline-data";
+} from "@/lib/pipeline-types";
 import { cn } from "@/lib/utils";
 
 const CATEGORIES: BpsArticleCategory[] = [
@@ -47,6 +55,11 @@ type CuratorFormValues = z.infer<typeof curatorSchema>;
 
 export type CuratorSubmitAction = "approve" | "draft" | "skip";
 
+export interface CuratorSubmitPayload extends CuratorFormValues {
+  primaryMediaFileId: string | null;
+  hasChanges: boolean;
+}
+
 export interface ArticleCuratorDrawerProps {
   job: BpsPublishJobItem | null;
   open: boolean;
@@ -54,8 +67,15 @@ export interface ArticleCuratorDrawerProps {
   onSaveJob: (
     jobId: string,
     action: CuratorSubmitAction,
-    values: CuratorFormValues & { primaryMediaId: string | null }
-  ) => void;
+    values: CuratorSubmitPayload
+  ) => Promise<{ ok: boolean; error?: string }>;
+}
+
+function normalizeCategory(category: string): BpsArticleCategory {
+  if (CATEGORIES.includes(category as BpsArticleCategory)) {
+    return category as BpsArticleCategory;
+  }
+  return "Berita";
 }
 
 /**
@@ -71,6 +91,14 @@ export function ArticleCuratorDrawer({
     jobId: string | null;
     mediaId: string | null;
   }>({ jobId: null, mediaId: null });
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [actionError, setActionError] = useState<{
+    jobId: string;
+    message: string;
+  } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const {
     register,
@@ -78,7 +106,7 @@ export function ArticleCuratorDrawer({
     reset,
     getValues,
     control,
-    formState: { errors, isSubmitting },
+    formState: { errors, isDirty },
   } = useForm<CuratorFormValues>({
     resolver: zodResolver(curatorSchema),
     defaultValues: {
@@ -94,7 +122,7 @@ export function ArticleCuratorDrawer({
     if (!job) return;
     reset({
       editedTitle: job.editedTitle,
-      category: job.category,
+      category: normalizeCategory(job.category),
       editedContent: job.editedContent,
     });
   }, [job, reset]);
@@ -103,35 +131,58 @@ export function ArticleCuratorDrawer({
     return null;
   }
 
+  const mediaFiles = job.igPost.mediaFiles;
   const defaultPrimary =
-    job.mediaFiles.find((file) => file.isPrimary) ?? job.mediaFiles[0];
+    mediaFiles.find((file) => file.isPrimary) ?? mediaFiles[0];
   const selectedPrimaryId =
     primarySelection.jobId === job.id
       ? primarySelection.mediaId
       : (defaultPrimary?.id ?? null);
+  const primaryChanged =
+    selectedPrimaryId !== null && selectedPrimaryId !== (defaultPrimary?.id ?? null);
+  const hasMultipleSlides = mediaFiles.length > 1;
+  const isPublished = job.uploadStatus === "PUBLISHED";
+  const isBusy = isSaving;
+  const visibleActionError =
+    actionError?.jobId === job.id ? actionError.message : null;
 
-  const hasMultipleSlides = job.mediaFiles.length > 1;
+  async function executeSave(
+    action: CuratorSubmitAction,
+    values: CuratorFormValues
+  ) {
+    if (!job || isBusy) return;
+    setActionError(null);
+    setIsSaving(true);
+
+    try {
+      const result = await onSaveJob(job.id, action, {
+        ...values,
+        primaryMediaFileId: selectedPrimaryId,
+        hasChanges: isDirty || primaryChanged,
+      });
+
+      if (!result.ok) {
+        setActionError({
+          jobId: job.id,
+          message: result.error ?? "Gagal menyimpan perubahan artikel.",
+        });
+        return;
+      }
+
+      onOpenChange(false);
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   function submitWithAction(action: CuratorSubmitAction) {
     if (action === "skip") {
       const currentValues = getValues();
-      onSaveJob(job!.id, "skip", {
-        editedTitle: currentValues.editedTitle,
-        category: currentValues.category,
-        editedContent: currentValues.editedContent,
-        primaryMediaId: selectedPrimaryId,
-      });
-      onOpenChange(false);
+      void executeSave("skip", currentValues);
       return;
     }
 
-    void handleSubmit((values) => {
-      onSaveJob(job!.id, action, {
-        ...values,
-        primaryMediaId: selectedPrimaryId,
-      });
-      onOpenChange(false);
-    })();
+    void handleSubmit((values) => executeSave(action, values))();
   }
 
   return (
@@ -141,7 +192,7 @@ export function ArticleCuratorDrawer({
           <div className="flex flex-wrap items-center gap-2">
             <PipelineStatusBadge status={job.uploadStatus} />
             <span className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-text-secondary">
-              {job.shortcode}
+              {job.igPost.shortcode}
             </span>
           </div>
           <DialogTitle className="mt-1 text-base font-medium text-foreground">
@@ -160,6 +211,20 @@ export function ArticleCuratorDrawer({
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+            {visibleActionError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger"
+              >
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>{visibleActionError}</span>
+              </div>
+            )}
+
             {job.errorMessage && (
               <div className="rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger">
                 {job.errorMessage}
@@ -182,6 +247,7 @@ export function ArticleCuratorDrawer({
               <Input
                 id="curator-edited-title"
                 maxLength={200}
+                disabled={isPublished || isBusy}
                 aria-invalid={Boolean(errors.editedTitle)}
                 {...register("editedTitle")}
               />
@@ -202,8 +268,9 @@ export function ArticleCuratorDrawer({
               </label>
               <select
                 id="curator-category"
+                disabled={isPublished || isBusy}
                 aria-invalid={Boolean(errors.category)}
-                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors duration-150 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors duration-150 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
                 {...register("category")}
               >
                 {CATEGORIES.map((category) => (
@@ -230,8 +297,9 @@ export function ArticleCuratorDrawer({
               <textarea
                 id="curator-edited-content"
                 rows={7}
+                disabled={isPublished || isBusy}
                 aria-invalid={Boolean(errors.editedContent)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground outline-none transition-colors duration-150 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground outline-none transition-colors duration-150 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
                 {...register("editedContent")}
               />
               {errors.editedContent && (
@@ -250,52 +318,73 @@ export function ArticleCuratorDrawer({
                     : "Lampiran gambar (.jpg)"}
                 </span>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {job.mediaFiles.length} berkas
+                  {mediaFiles.length} berkas
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {job.mediaFiles.map((file) => {
-                  const isSelected = selectedPrimaryId === file.id;
-                  return (
-                    <button
-                      key={file.id}
-                      type="button"
-                      onClick={() =>
-                        setPrimarySelection({ jobId: job.id, mediaId: file.id })
-                      }
-                      className={cn(
-                        "flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isSelected
-                          ? "border-primary bg-status-info-bg"
-                          : "border-border bg-background hover:bg-muted/50"
-                      )}
-                    >
-                      <Image
-                        src={file.previewUrl}
-                        alt={file.fileName}
-                        width={80}
-                        height={100}
-                        unoptimized
-                        className="h-12 w-10 shrink-0 rounded-md border border-border object-cover"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-mono text-xs font-medium text-foreground">
-                          {file.fileName}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                          {formatFileSizeKb(file.fileSize)} · {file.width}×{file.height}
-                        </p>
-                      </div>
-                      {isSelected && (
-                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                          <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              {mediaFiles.length === 0 ? (
+                <div className="rounded-xl border border-border bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground">
+                  Belum ada berkas .jpg terlampir pada postingan ini.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {mediaFiles.map((file) => {
+                    const isSelected = selectedPrimaryId === file.id;
+                    const isImageFailed = Boolean(failedMediaIds[file.id]);
+
+                    return (
+                      <button
+                        key={file.id}
+                        type="button"
+                        disabled={isPublished || isBusy}
+                        onClick={() =>
+                          setPrimarySelection({ jobId: job.id, mediaId: file.id })
+                        }
+                        className={cn(
+                          "flex items-center gap-3 rounded-xl border p-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                          isSelected
+                            ? "border-primary bg-status-info-bg"
+                            : "border-border bg-background hover:bg-muted/50"
+                        )}
+                      >
+                        {!isImageFailed ? (
+                          <Image
+                            src={getMediaPreviewUrl(file.id)}
+                            alt={file.fileName}
+                            width={80}
+                            height={100}
+                            unoptimized
+                            onError={() =>
+                              setFailedMediaIds((prev) => ({
+                                ...prev,
+                                [file.id]: true,
+                              }))
+                            }
+                            className="h-12 w-10 shrink-0 rounded-md border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+                            <ImageIcon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-mono text-xs font-medium text-foreground">
+                            {file.fileName}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {formatFileSizeKb(file.fileSize)} · {file.width}×{file.height}
+                          </p>
+                        </div>
+                        {isSelected && (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                            <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -305,7 +394,7 @@ export function ArticleCuratorDrawer({
               type="button"
               variant="ghost"
               onClick={() => submitWithAction("skip")}
-              disabled={isSubmitting}
+              disabled={isPublished || isBusy}
               className="gap-1.5 text-text-secondary hover:text-foreground"
             >
               <SkipForward className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
@@ -317,19 +406,19 @@ export function ArticleCuratorDrawer({
                 type="button"
                 variant="outline"
                 onClick={() => submitWithAction("draft")}
-                disabled={isSubmitting}
+                disabled={isPublished || isBusy}
                 className="gap-1.5"
               >
                 <Save className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Simpan draf</span>
+                <span>{isBusy ? "Menyimpan..." : "Simpan draf"}</span>
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isPublished || isBusy}
                 className="gap-1.5 bg-[#005B96] text-white hover:bg-[#004a7a]"
               >
                 <Send className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Approve & Upload</span>
+                <span>{isBusy ? "Memproses..." : "Approve & Upload"}</span>
               </Button>
             </div>
           </div>

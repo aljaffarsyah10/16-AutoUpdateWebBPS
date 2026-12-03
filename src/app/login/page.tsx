@@ -57,19 +57,28 @@ export default function LoginPage() {
         body: JSON.stringify(values),
       });
 
-      if (response.ok || response.status === 404) {
+      const data = (await response.json().catch(() => null)) as
+        | {
+            success?: boolean;
+            error?: { message?: string } | string | null;
+            message?: string;
+          }
+        | null;
+
+      if (response.ok && data?.success) {
         router.push("/dashboard");
+        router.refresh();
         return;
       }
 
-      const data = (await response.json().catch(() => null)) as
-        | { error?: string; message?: string }
-        | null;
-      setSubmitError(
-        data?.error ?? data?.message ?? "Email atau kata sandi tidak sesuai"
-      );
+      const errorMessage =
+        typeof data?.error === "string"
+          ? data.error
+          : data?.error?.message ?? data?.message;
+
+      setSubmitError(errorMessage ?? "Email atau kata sandi tidak sesuai");
     } catch {
-      router.push("/dashboard");
+      setSubmitError("Gagal terhubung ke server. Periksa koneksi Anda dan coba lagi.");
     }
   }
 

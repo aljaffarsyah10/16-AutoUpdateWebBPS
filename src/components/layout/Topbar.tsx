@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { LogOut, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,21 @@ export function Topbar({
   pipelineStatus = "ready",
   onMenuOpen,
 }: TopbarProps) {
+  const router = useRouter();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const statusInfo = PIPELINE_STATUS_MAP[pipelineStatus];
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.push("/login");
+      router.refresh();
+      setIsLoggingOut(false);
+    }
+  }
 
   return (
     <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-4 md:px-8">
@@ -73,13 +88,15 @@ export function Topbar({
           <span className="hidden text-xs text-muted-foreground md:inline">
             Operator BPS
           </span>
-          <Link
-            href="/login"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            disabled={isLoggingOut}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-text-secondary transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
           >
             <LogOut className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            <span>Keluar</span>
-          </Link>
+            <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
+          </button>
         </div>
       </div>
     </header>

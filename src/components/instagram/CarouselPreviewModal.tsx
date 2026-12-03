@@ -24,14 +24,17 @@ import {
 import {
   formatFileSizeKb,
   formatIndoDateTime,
+  getMediaDownloadUrl,
+  getMediaPreviewUrl,
   type IgPostItem,
-} from "@/lib/mock-pipeline-data";
+} from "@/lib/pipeline-types";
 
 export interface CarouselPreviewModalProps {
   post: IgPostItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onRetryDownload?: (postId: string) => void;
+  onRetryDownload?: (postId: string) => Promise<void> | void;
+  isRetrying?: boolean;
 }
 
 /**
@@ -42,11 +45,15 @@ export function CarouselPreviewModal({
   open,
   onOpenChange,
   onRetryDownload,
+  isRetrying = false,
 }: CarouselPreviewModalProps) {
   const [slideState, setSlideState] = useState<{
     postId: string | null;
     index: number;
   }>({ postId: post?.id ?? null, index: 0 });
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
+    {}
+  );
 
   if (!post) {
     return null;
@@ -58,6 +65,9 @@ export function CarouselPreviewModal({
   const safeIndex = Math.min(activeSlideIndex, Math.max(0, slides.length - 1));
   const activeSlide = slides[safeIndex];
   const hasMultipleSlides = slides.length > 1;
+  const isSlideImageFailed = activeSlide
+    ? Boolean(failedMediaIds[activeSlide.id])
+    : false;
 
   function setActiveSlideIndex(nextIndex: number) {
     if (!post) return;
@@ -79,7 +89,7 @@ export function CarouselPreviewModal({
   function handleDownloadJpg() {
     if (!activeSlide) return;
     const link = document.createElement("a");
-    link.href = activeSlide.previewUrl;
+    link.href = getMediaDownloadUrl(activeSlide.id);
     link.download = activeSlide.fileName;
     document.body.appendChild(link);
     link.click();
@@ -111,19 +121,29 @@ export function CarouselPreviewModal({
           {/* Left column: .jpg Slide viewer & carousel controls */}
           <div className="space-y-3 md:col-span-6">
             <div className="relative overflow-hidden rounded-xl border border-border bg-muted/40">
-              {activeSlide ? (
+              {activeSlide && !isSlideImageFailed ? (
                 <Image
-                  src={activeSlide.previewUrl}
+                  src={getMediaPreviewUrl(activeSlide.id)}
                   alt={`${post.shortcode} slide ${activeSlide.slideIndex}`}
                   width={800}
                   height={1000}
                   unoptimized
+                  onError={() =>
+                    setFailedMediaIds((prev) => ({
+                      ...prev,
+                      [activeSlide.id]: true,
+                    }))
+                  }
                   className="aspect-[4/5] w-full bg-background object-contain"
                 />
               ) : (
                 <div className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 text-muted-foreground">
                   <ImageIcon className="h-6 w-6" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="text-xs">Berkas .jpg belum tersedia</span>
+                  <span className="text-xs">
+                    {activeSlide
+                      ? "Pratinjau .jpg gagal dimuat"
+                      : "Berkas .jpg belum tersedia"}
+                  </span>
                 </div>
               )}
 
@@ -253,11 +273,16 @@ export function CarouselPreviewModal({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => onRetryDownload?.(post.id)}
+                disabled={isRetrying}
+                onClick={() => void onRetryDownload?.(post.id)}
                 className="gap-1.5"
               >
-                <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Coba unduh ulang</span>
+                <RotateCcw
+                  className={isRetrying ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>{isRetrying ? "Mengunduh ulang..." : "Coba unduh ulang"}</span>
               </Button>
             )}
             <Button

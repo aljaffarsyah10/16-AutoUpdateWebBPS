@@ -1,19 +1,29 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
-import { Layers, RefreshCw, Search } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  Image as ImageIcon,
+  Layers,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { CarouselPreviewModal } from "@/components/instagram/CarouselPreviewModal";
 import { AppShell } from "@/components/layout/AppShell";
+import type { PipelineHealthStatus } from "@/components/layout/Topbar";
 import { PipelineStatusBadge } from "@/components/shared/PipelineStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { IgFetchStatus } from "@/generated/prisma/enums";
 import {
   formatIndoDate,
-  INITIAL_IG_POSTS,
+  getMediaPreviewUrl,
+  type ApiResponse,
   type IgPostItem,
-} from "@/lib/mock-pipeline-data";
+} from "@/lib/pipeline-types";
+import { cn } from "@/lib/utils";
 
 type StatusFilter = "ALL" | "DOWNLOADED" | "DOWNLOADING" | "FAILED_DOWNLOAD";
 
@@ -24,13 +34,111 @@ const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "FAILED_DOWNLOAD", label: "Gagal" },
 ];
 
+interface NoticeState {
+  tone: "info" | "success" | "error";
+  message: string;
+}
+
+interface PostsPayload {
+  posts: IgPostItem[];
+  syncRunning: boolean;
+}
+
+interface SyncSummaryPayload {
+  started: boolean;
+  alreadyRunning: boolean;
+  discoveredCount: number;
+  downloadedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  message: string;
+}
+
 export default function InstagramPage() {
-  const [posts, setPosts] = useState<IgPostItem[]>(INITIAL_IG_POSTS);
+  const router = useRouter();
+  const [posts, setPosts] = useState<IgPostItem[]>([]);
+  const [syncRunning, setSyncRunning] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [retryingPostId, setRetryingPostId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  const fetchPosts = useCallback(async () => {
+    try {
+      const response = await fetch("/api/instagram/posts", {
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<PostsPayload> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal memuat daftar konten Instagram.",
+        });
+        return;
+      }
+
+      setPosts(payload.data.posts);
+      setSyncRunning(payload.data.syncRunning);
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Tidak dapat terhubung ke server untuk memuat postingan Instagram.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetchPosts();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [fetchPosts]);
+
+  const hasActiveDownloads = useMemo(
+    () =>
+      syncRunning ||
+      posts.some(
+        (post) =>
+          post.fetchStatus === "DISCOVERED" ||
+          post.fetchStatus === "DOWNLOADING"
+      ),
+    [posts, syncRunning]
+  );
+
+  useEffect(() => {
+    if (!hasActiveDownloads) return;
+
+    const intervalId = window.setInterval(() => {
+      void fetchPosts();
+    }, 4000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [hasActiveDownloads, fetchPosts]);
 
   const selectedPost = useMemo(
     () => posts.find((item) => item.id === selectedPostId) ?? null,
@@ -47,8 +155,14 @@ export default function InstagramPage() {
 
     for (const post of posts) {
       if (post.fetchStatus === "DOWNLOADED") counts.DOWNLOADED += 1;
-      else if (post.fetchStatus === "DOWNLOADING") counts.DOWNLOADING += 1;
-      else if (post.fetchStatus === "FAILED_DOWNLOAD") counts.FAILED_DOWNLOAD += 1;
+      else if (
+        post.fetchStatus === "DOWNLOADING" ||
+        post.fetchStatus === "DISCOVERED"
+      ) {
+        counts.DOWNLOADING += 1;
+      } else if (post.fetchStatus === "FAILED_DOWNLOAD") {
+        counts.FAILED_DOWNLOAD += 1;
+      }
     }
 
     return counts;
@@ -60,7 +174,10 @@ export default function InstagramPage() {
     return posts.filter((post) => {
       const matchesStatus =
         statusFilter === "ALL" ||
-        post.fetchStatus === (statusFilter as IgFetchStatus);
+        (statusFilter === "DOWNLOADING"
+          ? post.fetchStatus === "DOWNLOADING" ||
+            post.fetchStatus === "DISCOVERED"
+          : post.fetchStatus === (statusFilter as IgFetchStatus));
 
       if (!matchesStatus) return false;
       if (!query) return true;
@@ -75,35 +192,107 @@ export default function InstagramPage() {
     });
   }, [posts, searchQuery, statusFilter]);
 
-  function handleSyncNow() {
+  async function handleSyncNow() {
     if (isSyncing) return;
     setIsSyncing(true);
-    setSyncNotice(null);
+    setNotice(null);
 
-    window.setTimeout(() => {
+    try {
+      const response = await fetch("/api/instagram/sync", {
+        method: "POST",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<SyncSummaryPayload> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Sinkronisasi Instagram gagal dijalankan.",
+        });
+        return;
+      }
+
+      setNotice({
+        tone: payload.data.failedCount > 0 ? "info" : "success",
+        message: payload.data.message,
+      });
+
+      await fetchPosts();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat menjalankan sinkronisasi.",
+      });
+    } finally {
       setIsSyncing(false);
-      setSyncNotice(
-        "Sinkronisasi @bps_sitaro selesai. Tidak ada postingan baru sejak pembaruan terakhir."
-      );
-    }, 600);
+    }
   }
 
-  function handleRetryDownload(postId: string) {
-    setPosts((prev) =>
-      prev.map((post) =>
-        post.id === postId
-          ? {
-              ...post,
-              fetchStatus: "DOWNLOADED",
-              errorMessage: null,
-            }
-          : post
-      )
-    );
+  async function handleRetryDownload(postId: string) {
+    if (retryingPostId) return;
+    setRetryingPostId(postId);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/instagram/posts/${postId}/retry`, {
+        method: "POST",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ ok: boolean; message: string }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal mengunduh ulang postingan Instagram.",
+        });
+        return;
+      }
+
+      setNotice({
+        tone: "success",
+        message: payload.data.message,
+      });
+
+      await fetchPosts();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat mencoba unduh ulang.",
+      });
+    } finally {
+      setRetryingPostId(null);
+    }
   }
+
+  const pipelineStatus: PipelineHealthStatus =
+    isSyncing || hasActiveDownloads
+      ? "running"
+      : statusCounts.FAILED_DOWNLOAD > 0
+        ? "error"
+        : "ready";
 
   return (
-    <AppShell title="Konten Instagram" pipelineStatus="ready">
+    <AppShell title="Konten Instagram" pipelineStatus={pipelineStatus}>
       <div className="space-y-6">
         {/* Top bar: Sync action, status filter, and search */}
         <section
@@ -114,7 +303,7 @@ export default function InstagramPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
-                onClick={handleSyncNow}
+                onClick={() => void handleSyncNow()}
                 disabled={isSyncing}
                 className="h-9 gap-2 bg-[#005B96] px-4 text-white hover:bg-[#004a7a]"
               >
@@ -175,38 +364,68 @@ export default function InstagramPage() {
             </div>
           </div>
 
-          {syncNotice && (
-            <p
-              role="status"
-              className="mt-3 rounded-lg border border-status-info-border bg-status-info-bg px-3 py-2 text-xs text-status-info"
+          {notice && (
+            <div
+              role={notice.tone === "error" ? "alert" : "status"}
+              className={cn(
+                "mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                notice.tone === "error" &&
+                  "border-status-danger-border bg-status-danger-bg text-status-danger",
+                notice.tone === "success" &&
+                  "border-status-success-border bg-status-success-bg text-status-success",
+                notice.tone === "info" &&
+                  "border-status-info-border bg-status-info-bg text-status-info"
+              )}
             >
-              {syncNotice}
-            </p>
+              {notice.tone === "error" && (
+                <AlertCircle
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{notice.message}</span>
+            </div>
           )}
         </section>
 
         {/* Gallery Grid */}
         <section aria-label="Galeri postingan Instagram @bps_sitaro">
-          {filteredPosts.length === 0 ? (
+          {isLoading ? (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-6 py-12 text-xs text-muted-foreground">
+              <RefreshCw
+                className="h-4 w-4 animate-spin"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>Memuat konten Instagram...</span>
+            </div>
+          ) : filteredPosts.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-12 text-center">
               <p className="text-sm font-medium text-foreground">
-                Tidak ada konten yang cocok
+                {posts.length === 0
+                  ? "Belum ada postingan Instagram"
+                  : "Tidak ada konten yang cocok"}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Ubah kata kunci pencarian atau pilih filter status lainnya.
+                {posts.length === 0
+                  ? "Klik tombol Sync IG sekarang untuk mengambil postingan terbaru dari @bps_sitaro."
+                  : "Ubah kata kunci pencarian atau pilih filter status lainnya."}
               </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-4"
-                onClick={() => {
-                  setStatusFilter("ALL");
-                  setSearchQuery("");
-                }}
-              >
-                Reset filter
-              </Button>
+              {posts.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-4"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setSearchQuery("");
+                  }}
+                >
+                  Reset filter
+                </Button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -214,6 +433,9 @@ export default function InstagramPage() {
                 const primaryFile =
                   post.mediaFiles.find((file) => file.isPrimary) ??
                   post.mediaFiles[0];
+                const isImageFailed = primaryFile
+                  ? Boolean(failedMediaIds[primaryFile.id])
+                  : false;
 
                 return (
                   <button
@@ -223,18 +445,29 @@ export default function InstagramPage() {
                     className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors duration-150 hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-border bg-muted/40">
-                      {primaryFile ? (
+                      {primaryFile && !isImageFailed ? (
                         <Image
-                          src={primaryFile.previewUrl}
+                          src={getMediaPreviewUrl(primaryFile.id)}
                           alt={post.shortcode}
                           width={800}
                           height={1000}
                           unoptimized
+                          onError={() =>
+                            setFailedMediaIds((prev) => ({
+                              ...prev,
+                              [primaryFile.id]: true,
+                            }))
+                          }
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
-                          Pratinjau tidak tersedia
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                          <ImageIcon
+                            className="h-5 w-5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>Pratinjau tidak tersedia</span>
                         </div>
                       )}
 
@@ -288,6 +521,7 @@ export default function InstagramPage() {
           if (!open) setSelectedPostId(null);
         }}
         onRetryDownload={handleRetryDownload}
+        isRetrying={retryingPostId === selectedPost?.id}
       />
     </AppShell>
   );

@@ -1,8 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ExternalLink, FileEdit, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  ExternalLink,
+  FileEdit,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import type { PipelineHealthStatus } from "@/components/layout/Topbar";
 import { PipelineStatusBadge } from "@/components/shared/PipelineStatusBadge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,14 +24,15 @@ import {
 import {
   ArticleCuratorDrawer,
   type CuratorSubmitAction,
+  type CuratorSubmitPayload,
 } from "@/components/upload-queue/ArticleCuratorDrawer";
 import type { BpsUploadStatus } from "@/generated/prisma/enums";
 import {
   formatIndoDateTime,
-  INITIAL_PUBLISH_JOBS,
-  type BpsArticleCategory,
+  type ApiResponse,
   type BpsPublishJobItem,
-} from "@/lib/mock-pipeline-data";
+} from "@/lib/pipeline-types";
+import { cn } from "@/lib/utils";
 
 type QueueTab =
   | "ALL"
@@ -40,6 +49,16 @@ const QUEUE_TABS: { value: QueueTab; label: string }[] = [
   { value: "FAILED", label: "Gagal" },
 ];
 
+interface QueuePayload {
+  jobs: BpsPublishJobItem[];
+  queueRunning: boolean;
+}
+
+interface NoticeState {
+  tone: "info" | "success" | "error";
+  message: string;
+}
+
 function matchesTab(status: BpsUploadStatus, tab: QueueTab): boolean {
   if (tab === "ALL") return true;
   if (tab === "REVIEW") return status === "READY_FOR_REVIEW";
@@ -51,9 +70,85 @@ function matchesTab(status: BpsUploadStatus, tab: QueueTab): boolean {
 }
 
 export default function UploadQueuePage() {
-  const [jobs, setJobs] = useState<BpsPublishJobItem[]>(INITIAL_PUBLISH_JOBS);
+  const router = useRouter();
+  const [jobs, setJobs] = useState<BpsPublishJobItem[]>([]);
+  const [queueRunning, setQueueRunning] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<QueueTab>("ALL");
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+
+  const fetchQueue = useCallback(async () => {
+    try {
+      const response = await fetch("/api/upload-queue", {
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<QueuePayload> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal memuat antrean publikasi Web BPS.",
+        });
+        return;
+      }
+
+      setJobs(payload.data.jobs);
+      setQueueRunning(payload.data.queueRunning);
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Tidak dapat terhubung ke server untuk memuat antrean upload.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fetchQueue();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [fetchQueue]);
+
+  const hasActiveUploads = useMemo(
+    () =>
+      queueRunning ||
+      jobs.some(
+        (job) =>
+          job.uploadStatus === "QUEUED_FOR_UPLOAD" ||
+          job.uploadStatus === "UPLOADING"
+      ),
+    [jobs, queueRunning]
+  );
+
+  useEffect(() => {
+    if (!hasActiveUploads) return;
+
+    const intervalId = window.setInterval(() => {
+      void fetchQueue();
+    }, 4000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [hasActiveUploads, fetchQueue]);
 
   const editingJob = useMemo(
     () => jobs.find((job) => job.id === editingJobId) ?? null,
@@ -84,66 +179,193 @@ export default function UploadQueuePage() {
     [jobs, activeTab]
   );
 
-  function handleSaveJob(
+  async function patchJob(
+    jobId: string,
+    values: CuratorSubmitPayload
+  ): Promise<{ ok: boolean; error?: string }> {
+    const response = await fetch(`/api/upload-queue/${jobId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        editedTitle: values.editedTitle,
+        editedContent: values.editedContent,
+        category: values.category,
+        ...(values.primaryMediaFileId
+          ? { primaryMediaFileId: values.primaryMediaFileId }
+          : {}),
+      }),
+    });
+
+    if (response.status === 401) {
+      router.replace("/login");
+      return { ok: false, error: "Sesi berakhir. Silakan masuk kembali." };
+    }
+
+    const payload = (await response
+      .json()
+      .catch(() => null)) as ApiResponse<unknown> | null;
+
+    if (!response.ok || !payload?.success) {
+      return {
+        ok: false,
+        error:
+          payload && !payload.success
+            ? payload.error.message
+            : "Gagal menyimpan perubahan artikel.",
+      };
+    }
+
+    return { ok: true };
+  }
+
+  async function handleSaveJob(
     jobId: string,
     action: CuratorSubmitAction,
-    values: {
-      editedTitle: string;
-      category: BpsArticleCategory;
-      editedContent: string;
-      primaryMediaId: string | null;
-    }
-  ) {
-    const nextStatus: BpsUploadStatus =
-      action === "approve"
-        ? "QUEUED_FOR_UPLOAD"
-        : action === "skip"
-          ? "SKIPPED"
-          : "READY_FOR_REVIEW";
+    values: CuratorSubmitPayload
+  ): Promise<{ ok: boolean; error?: string }> {
+    setNotice(null);
 
-    setJobs((prev) =>
-      prev.map((job) => {
-        if (job.id !== jobId) return job;
+    try {
+      if (action === "draft") {
+        const patchResult = await patchJob(jobId, values);
+        if (!patchResult.ok) return patchResult;
 
-        const updatedMediaFiles = values.primaryMediaId
-          ? job.mediaFiles.map((file) => ({
-              ...file,
-              isPrimary: file.id === values.primaryMediaId,
-            }))
-          : job.mediaFiles;
+        setNotice({
+          tone: "success",
+          message: "Perubahan draf artikel berhasil disimpan.",
+        });
+        await fetchQueue();
+        return { ok: true };
+      }
 
+      if (action === "approve") {
+        if (values.hasChanges) {
+          const patchResult = await patchJob(jobId, values);
+          if (!patchResult.ok) return patchResult;
+        }
+
+        const approveRes = await fetch(`/api/upload-queue/${jobId}/approve`, {
+          method: "POST",
+        });
+
+        if (approveRes.status === 401) {
+          router.replace("/login");
+          return { ok: false, error: "Sesi berakhir. Silakan masuk kembali." };
+        }
+
+        const approvePayload = (await approveRes
+          .json()
+          .catch(() => null)) as ApiResponse<unknown> | null;
+
+        if (!approveRes.ok || !approvePayload?.success) {
+          return {
+            ok: false,
+            error:
+              approvePayload && !approvePayload.success
+                ? approvePayload.error.message
+                : "Gagal menyetujui dan memasukkan artikel ke antrean upload.",
+          };
+        }
+
+        setNotice({
+          tone: "success",
+          message: "Artikel disetujui dan masuk antrean upload Web BPS.",
+        });
+        await fetchQueue();
+        return { ok: true };
+      }
+
+      // action === "skip"
+      const skipRes = await fetch(`/api/upload-queue/${jobId}/skip`, {
+        method: "POST",
+      });
+
+      if (skipRes.status === 401) {
+        router.replace("/login");
+        return { ok: false, error: "Sesi berakhir. Silakan masuk kembali." };
+      }
+
+      const skipPayload = (await skipRes
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!skipRes.ok || !skipPayload?.success) {
         return {
-          ...job,
-          editedTitle: values.editedTitle,
-          category: values.category,
-          editedContent: values.editedContent,
-          uploadStatus: nextStatus,
-          errorMessage: action === "approve" ? null : job.errorMessage,
-          updatedAt: new Date().toISOString(),
-          mediaFiles: updatedMediaFiles,
+          ok: false,
+          error:
+            skipPayload && !skipPayload.success
+              ? skipPayload.error.message
+              : "Gagal menandai artikel sebagai dilewati.",
         };
-      })
-    );
+      }
+
+      setNotice({
+        tone: "info",
+        message: "Artikel ditandai sebagai dilewati.",
+      });
+      await fetchQueue();
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: "Gagal terhubung ke server saat memproses artikel.",
+      };
+    }
   }
 
-  function handleRetryJob(jobId: string) {
-    setJobs((prev) =>
-      prev.map((job) =>
-        job.id === jobId
-          ? {
-              ...job,
-              uploadStatus: "QUEUED_FOR_UPLOAD",
-              retryCount: job.retryCount + 1,
-              errorMessage: null,
-              updatedAt: new Date().toISOString(),
-            }
-          : job
-      )
-    );
+  async function handleRetryJob(jobId: string) {
+    if (retryingJobId) return;
+    setRetryingJobId(jobId);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/upload-queue/${jobId}/retry`, {
+        method: "POST",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ ok: boolean; message: string }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal mengulang proses upload Web BPS.",
+        });
+        return;
+      }
+
+      setNotice({
+        tone: "success",
+        message: payload.data.message,
+      });
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat mencoba ulang upload.",
+      });
+    } finally {
+      setRetryingJobId(null);
+    }
   }
+
+  const pipelineStatus: PipelineHealthStatus = hasActiveUploads
+    ? "running"
+    : tabCounts.FAILED > 0
+      ? "error"
+      : "ready";
 
   return (
-    <AppShell title="Antrean Web BPS" pipelineStatus="ready">
+    <AppShell title="Antrean Web BPS" pipelineStatus={pipelineStatus}>
       <div className="space-y-6">
         {/* Status tabs */}
         <section
@@ -184,6 +406,30 @@ export default function UploadQueuePage() {
               Menampilkan {filteredJobs.length} dari {jobs.length} antrean
             </p>
           </div>
+
+          {notice && (
+            <div
+              role={notice.tone === "error" ? "alert" : "status"}
+              className={cn(
+                "mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                notice.tone === "error" &&
+                  "border-status-danger-border bg-status-danger-bg text-status-danger",
+                notice.tone === "success" &&
+                  "border-status-success-border bg-status-success-bg text-status-success",
+                notice.tone === "info" &&
+                  "border-status-info-border bg-status-info-bg text-status-info"
+              )}
+            >
+              {notice.tone === "error" && (
+                <AlertCircle
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{notice.message}</span>
+            </div>
+          )}
         </section>
 
         {/* Queue Table */}
@@ -191,7 +437,16 @@ export default function UploadQueuePage() {
           aria-label="Daftar antrean publikasi Web BPS"
           className="rounded-xl border border-border bg-card text-card-foreground"
         >
-          {filteredJobs.length === 0 ? (
+          {isLoading ? (
+            <div className="flex items-center justify-center gap-2 px-6 py-12 text-xs text-muted-foreground">
+              <RefreshCw
+                className="h-4 w-4 animate-spin"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>Memuat antrean publikasi Web BPS...</span>
+            </div>
+          ) : filteredJobs.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
               <p className="text-sm font-medium text-foreground">
                 Tidak ada antrean pada status ini
@@ -229,12 +484,13 @@ export default function UploadQueuePage() {
               </TableHeader>
               <TableBody>
                 {filteredJobs.map((job) => {
+                  const mediaFiles = job.igPost.mediaFiles;
                   const primaryFile =
-                    job.mediaFiles.find((file) => file.isPrimary) ??
-                    job.mediaFiles[0];
+                    mediaFiles.find((file) => file.isPrimary) ?? mediaFiles[0];
                   const canRetry =
                     job.uploadStatus === "FAILED_UPLOAD" ||
                     job.uploadStatus === "NEEDS_MANUAL_ACTION";
+                  const isRetrying = retryingJobId === job.id;
 
                   return (
                     <TableRow key={job.id}>
@@ -244,7 +500,7 @@ export default function UploadQueuePage() {
                             {job.editedTitle}
                           </p>
                           <p className="font-mono text-xs text-muted-foreground">
-                            {job.shortcode}
+                            {job.igPost.shortcode}
                           </p>
                         </div>
                       </TableCell>
@@ -289,15 +545,18 @@ export default function UploadQueuePage() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => handleRetryJob(job.id)}
+                              disabled={isRetrying}
+                              onClick={() => void handleRetryJob(job.id)}
                               className="gap-1.5"
                             >
                               <RotateCcw
-                                className="h-4 w-4"
+                                className={
+                                  isRetrying ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                                }
                                 strokeWidth={1.5}
                                 aria-hidden="true"
                               />
-                              <span>Retry</span>
+                              <span>{isRetrying ? "Mengulang..." : "Retry"}</span>
                             </Button>
                           )}
                           <Button
