@@ -1,0 +1,132 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+}
+
+enum IgMediaType {
+  IMAGE
+  CAROUSEL
+  VIDEO
+}
+
+enum IgFetchStatus {
+  DISCOVERED
+  DOWNLOADING
+  DOWNLOADED
+  FAILED_DOWNLOAD
+}
+
+enum BpsUploadStatus {
+  READY_FOR_REVIEW
+  QUEUED_FOR_UPLOAD
+  UPLOADING
+  PUBLISHED
+  FAILED_UPLOAD
+  NEEDS_MANUAL_ACTION
+  SKIPPED
+}
+
+enum ActivityStage {
+  STAGE_1
+  STAGE_2
+  SYSTEM
+}
+
+enum ActivityStatus {
+  SUCCESS
+  FAILED
+  INFO
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  name         String
+  passwordHash String
+  role         UserRole        @default(OPERATOR)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  approvedJobs BpsPublishJob[]
+}
+
+model IgPost {
+  id           String         @id @default(cuid())
+  igPostId     String         @unique
+  shortcode    String         @unique
+  permalink    String
+  captionRaw   String         @default("")
+  mediaType    IgMediaType
+  mediaCount   Int            @default(1)
+  publishedAt  DateTime
+  fetchStatus  IgFetchStatus  @default(DISCOVERED)
+  errorMessage String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  mediaFiles   IgMediaFile[]
+  publishJob   BpsPublishJob?
+}
+
+model IgMediaFile {
+  id        String   @id @default(cuid())
+  igPostId  String
+  slideIndex Int     @default(1)
+  fileName  String
+  filePath  String
+  fileSize  Int
+  width     Int
+  height    Int
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  igPost IgPost @relation(fields: [igPostId], references: [id], onDelete: Cascade)
+
+  @@unique([igPostId, slideIndex])
+}
+
+model BpsPublishJob {
+  id                  String          @id @default(cuid())
+  igPostId            String          @unique
+  editedTitle         String
+  editedContent       String
+  category            String          @default("Berita")
+  uploadStatus        BpsUploadStatus @default(READY_FOR_REVIEW)
+  retryCount          Int             @default(0)
+  bpsPostId           String?
+  bpsPublishedUrl     String?
+  errorMessage        String?
+  errorScreenshotPath String?
+  approvedById        String?
+  publishedToBpsAt    DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  igPost     IgPost @relation(fields: [igPostId], references: [id], onDelete: Cascade)
+  approvedBy User?  @relation(fields: [approvedById], references: [id], onDelete: SetNull)
+}
+
+model ActivityLog {
+  id           String         @id @default(cuid())
+  stage        ActivityStage
+  action       String
+  status       ActivityStatus
+  message      String
+  metadataJson String?
+  createdAt    DateTime       @default(now())
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  isEncrypted Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+}
