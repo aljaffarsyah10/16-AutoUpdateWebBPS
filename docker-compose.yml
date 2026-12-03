@@ -1,0 +1,17 @@
+services:
+  bps-sitaro-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bps-sitaro-sync
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - STORAGE_ROOT=/app/storage
+    volumes:
+      - ./storage:/app/storage
+      - ./prisma:/app/prisma
+    restart: unless-stopped
