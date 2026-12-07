@@ -60,6 +60,15 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 ## 2. Bug Kritis & Sinkronisasi Logika (Prioritas Tinggi)
 
+- [ ] **Perbaiki hasil download gambar Instagram yang ter-crop (`640×640`) agar mengunduh gambar penuh (*full-resolution*)**
+  - **Root cause**: Saat ini seluruh file di `storage/downloads/` tercatat berukuran `640×640` karena `PlaywrightIgFetcher` (`src/lib/adapters/ig-fetcher.ts`) jatuh ke fallback DOM scraping dan mengambil `meta[property="og:image"]` (yang oleh Instagram selalu disajikan sebagai thumbnail kotak ter-crop `640×640`) atau `article img[src]` resolusi rendah.
+  - **Perbarui intersepsi API/GraphQL modern di `src/lib/adapters/ig-fetcher.ts`**: Tambahkan parsing struktur respons Instagram terbaru (`xdt_api__v1__feed__user_timeline_graphql_connection`, `xdt_api__v1__media__shortcode__web_info`, `image_versions2.candidates`, `carousel_media`, dan JSON tertanam di `<script type="application/json">`) untuk mengambil URL gambar dengan resolusi terbesar (*original aspect ratio*, bukan `thumbnail_src` / `s640x640`).
+  - **Perbaiki fallback DOM scraping di `PlaywrightIgFetcher`**:
+    - Jangan prioritaskan `meta[property="og:image"]` jika gambar konten asli tersedia; tunggu elemen media post termuat penuh.
+    - Ambil kandidat URL resolusi tertinggi dari atribut `srcset` pada `img` konten utama (saring avatar/ikon kecil serta thumbnail kotak `s640x640`/`c0.` bila versi penuh tersedia).
+    - Untuk post `CAROUSEL`, ambil seluruh slide penuh (dari data JSON respons/script atau navigasi slide carousel), bukan hanya 1 thumbnail.
+  - **Tambahkan verifikasi & tes di `src/lib/__tests__/`**: Pastikan parser URL gambar memilih kandidat dengan dimensi terbesar / tidak ter-crop saat tersedia `image_versions2.candidates` atau `srcset`.
+  - **Sediakan alur download ulang untuk file lama yang terlanjur `640×640`**: Setelah perbaikan diterapkan, jalankan sync ulang dengan `force: true` (atau tombol hapus/unduh ulang) agar file `640×640` di `storage/downloads/` dan `IgMediaFile` tergantikan dengan versi penuh.
 - [ ] **Perbaiki mismatch nilai `ig_video_handling` (`SKIP` vs `SKIP_VIDEO`)**
   - `src/app/api/settings/route.ts` dan `src/app/settings/page.tsx` menyimpan nilai `"SKIP"`, sedangkan `src/lib/services/ig-sync.service.ts` (`syncNow` & `retryPostDownload`) mengecek `videoHandling !== "SKIP_VIDEO"`. Akibatnya opsi skip video tidak pernah berjalan.
 - [x] **Gunakan `ig_session_cookie` di `PlaywrightIgFetcher`**
