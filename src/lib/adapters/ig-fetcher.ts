@@ -11,6 +11,544 @@ type PlaywrightCookie = Parameters<BrowserContext["addCookies"]>[0][number];
 const MAX_MONTH_SCROLL_ITERATIONS = 25;
 const SCROLL_WAIT_MS = 2000;
 const MAX_STAGNANT_SCROLLS = 2;
+const MAX_CAROUSEL_NEXT_CLICKS = 15;
+
+export interface IgImageCandidate {
+  url?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface IgDisplayResource {
+  src?: string;
+  config_width?: number;
+  config_height?: number;
+}
+
+export interface DomImageCandidate {
+  src?: string | null;
+  srcset?: string | null;
+  alt?: string | null;
+  width?: number | null;
+  height?: number | null;
+  naturalWidth?: number | null;
+  naturalHeight?: number | null;
+  isAvatarOrIcon?: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? value
+    : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+/**
+ * Returns true if an Instagram CDN URL points to a small/square-cropped thumbnail
+ * (e.g. s640x640, s150x150, c0.135.1080.1080a) rather than the full-resolution original.
+ */
+export function isCroppedOrThumbnailUrl(url: string): boolean {
+  if (!url) return false;
+  if (/(?:^|[/_?&=])s(?:150|240|320|480|640)x\d+(?:[/_&.]|$)/i.test(url)) {
+    return true;
+  }
+  if (/(?:^|[/_?&=])p(?:150|240|320|480|640)x\d+(?:[/_&.]|$)/i.test(url)) {
+    return true;
+  }
+  if (/(?:^|[/_?&=])c\d+\.\d+\.\d+\.\d+a?(?:[/_&.]|$)/i.test(url)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Selects the highest-resolution, uncropped image URL from Instagram API candidate lists.
+ */
+export function selectBestImageCandidate(input: {
+  candidates?: IgImageCandidate[];
+  displayResources?: IgDisplayResource[];
+  displayUrl?: string | null;
+  thumbnailSrc?: string | null;
+}): string | null {
+  interface RankedUrl {
+    url: string;
+    area: number;
+    width: number;
+    cropped: boolean;
+    priority: number;
+  }
+
+  const ranked: RankedUrl[] = [];
+  const addCandidate = (
+    rawUrl: string | null | undefined,
+    width: number,
+    height: number,
+    priority: number
+  ) => {
+    if (!rawUrl) return;
+    const url = rawUrl.trim();
+    if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+    const w = Number.isFinite(width) && width > 0 ? width : 0;
+    const h = Number.isFinite(height) && height > 0 ? height : 0;
+    ranked.push({
+      url,
+      area: w * h,
+      width: w,
+      cropped: isCroppedOrThumbnailUrl(url),
+      priority,
+    });
+  };
+
+  if (Array.isArray(input.candidates)) {
+    for (const c of input.candidates) {
+      addCandidate(c.url, c.width ?? 0, c.height ?? 0, 3);
+    }
+  }
+
+  if (Array.isArray(input.displayResources)) {
+    for (const r of input.displayResources) {
+      addCandidate(r.src, r.config_width ?? 0, r.config_height ?? 0, 3);
+    }
+  }
+
+  addCandidate(input.displayUrl, 0, 0, 2);
+  addCandidate(input.thumbnailSrc, 0, 0, 1);
+
+  if (ranked.length === 0) return null;
+
+  ranked.sort((a, b) => {
+    if (a.cropped !== b.cropped) return a.cropped ? 1 : -1;
+    if (a.area !== b.area) return b.area - a.area;
+    if (a.width !== b.width) return b.width - a.width;
+    return b.priority - a.priority;
+  });
+
+  return ranked[0].url;
+}
+
+/**
+ * Parses an HTML `srcset` attribute into URL/width pairs sorted descending by width.
+ */
+export function parseSrcset(
+  srcset: string
+): Array<{ url: string; width: number }> {
+  const trimmed = srcset.trim();
+  if (!trimmed) return [];
+
+  const entries = trimmed.split(/,\s*(?=https?:\/\/)/);
+  const parsed: Array<{ url: string; width: number }> = [];
+
+  for (const entry of entries) {
+    const part = entry.trim();
+    if (!part) continue;
+    const match = part.match(
+      /^(https?:\/\/\S+?)(?:\s+(\d+)w|\s+(\d+(?:\.\d+)?)x)?$/i
+    );
+    if (!match) continue;
+    const url = match[1];
+    const width = match[2]
+      ? Number(match[2])
+      : match[3]
+        ? Math.round(Number(match[3]) * 1000)
+        : 0;
+    parsed.push({ url, width: Number.isFinite(width) ? width : 0 });
+  }
+
+  parsed.sort((a, b) => b.width - a.width);
+  return parsed;
+}
+
+/**
+ * Selects the highest-resolution uncropped URL from a DOM `<img>` element,
+ * filtering out profile avatars and tiny UI icons.
+ */
+export function selectBestUrlFromDomImage(
+  img: DomImageCandidate
+): string | null {
+  if (img.isAvatarOrIcon) return null;
+
+  const alt = (img.alt ?? "").toLowerCase();
+  if (alt.includes("profile picture") || alt.includes("foto profil")) {
+    return null;
+  }
+
+  if (
+    typeof img.naturalWidth === "number" &&
+    typeof img.naturalHeight === "number" &&
+    img.naturalWidth > 0 &&
+    img.naturalHeight > 0 &&
+    img.naturalWidth < 200 &&
+    img.naturalHeight < 200
+  ) {
+    return null;
+  }
+
+  if (
+    !img.naturalWidth &&
+    typeof img.width === "number" &&
+    typeof img.height === "number" &&
+    img.width > 0 &&
+    img.height > 0 &&
+    img.width < 150 &&
+    img.height < 150
+  ) {
+    return null;
+  }
+
+  const candidates: Array<{ url: string; width: number; cropped: boolean }> =
+    [];
+
+  if (img.srcset) {
+    for (const item of parseSrcset(img.srcset)) {
+      candidates.push({
+        url: item.url,
+        width: item.width,
+        cropped: isCroppedOrThumbnailUrl(item.url),
+      });
+    }
+  }
+
+  if (img.src) {
+    const src = img.src.trim();
+    if (
+      (src.startsWith("http://") || src.startsWith("https://")) &&
+      !candidates.some((c) => c.url === src)
+    ) {
+      candidates.push({
+        url: src,
+        width: 0,
+        cropped: isCroppedOrThumbnailUrl(src),
+      });
+    }
+  }
+
+  const nonAvatarCandidates = candidates.filter(
+    (c) => !c.url.includes("t51.2885-19")
+  );
+  if (nonAvatarCandidates.length === 0) return null;
+
+  nonAvatarCandidates.sort((a, b) => {
+    if (a.cropped !== b.cropped) return a.cropped ? 1 : -1;
+    return b.width - a.width;
+  });
+
+  return nonAvatarCandidates[0].url;
+}
+
+/**
+ * Extracts deduplicated full-resolution media URLs from DOM `<img>` elements,
+ * only falling back to `meta[property="og:image"]` when no content images exist.
+ */
+export function extractDomPostMediaUrls(input: {
+  images: DomImageCandidate[];
+  metaImage?: string | null;
+}): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+
+  for (const img of input.images) {
+    const best = selectBestUrlFromDomImage(img);
+    if (best && !seen.has(best)) {
+      seen.add(best);
+      urls.push(best);
+    }
+  }
+
+  if (urls.length > 0) {
+    const uncropped = urls.filter((u) => !isCroppedOrThumbnailUrl(u));
+    return uncropped.length > 0 ? uncropped : urls;
+  }
+
+  const meta = input.metaImage?.trim();
+  if (meta && (meta.startsWith("http://") || meta.startsWith("https://"))) {
+    return [meta];
+  }
+
+  return [];
+}
+
+function extractCandidatesFromNode(
+  node: Record<string, unknown>
+): IgImageCandidate[] | undefined {
+  const iv2 = asRecord(node.image_versions2);
+  if (!iv2 || !Array.isArray(iv2.candidates)) return undefined;
+  const result: IgImageCandidate[] = [];
+  for (const item of iv2.candidates) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    result.push({
+      url: asString(rec.url),
+      width: asNumber(rec.width),
+      height: asNumber(rec.height),
+    });
+  }
+  return result;
+}
+
+function extractDisplayResourcesFromNode(
+  node: Record<string, unknown>
+): IgDisplayResource[] | undefined {
+  if (!Array.isArray(node.display_resources)) return undefined;
+  const result: IgDisplayResource[] = [];
+  for (const item of node.display_resources) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    result.push({
+      src: asString(rec.src),
+      config_width: asNumber(rec.config_width),
+      config_height: asNumber(rec.config_height),
+    });
+  }
+  return result;
+}
+
+function extractBestImageFromMediaNode(
+  node: Record<string, unknown>
+): string | null {
+  return selectBestImageCandidate({
+    candidates: extractCandidatesFromNode(node),
+    displayResources: extractDisplayResourcesFromNode(node),
+    displayUrl: asString(node.display_url),
+    thumbnailSrc: asString(node.thumbnail_src),
+  });
+}
+
+function isVideoMediaNode(node: Record<string, unknown>): boolean {
+  if (node.is_video === true) return true;
+  if (node.media_type === 2) return true;
+  const typename = asString(node.__typename);
+  return typename === "GraphVideo" || typename === "XDTGraphVideo";
+}
+
+function extractCaptionText(node: Record<string, unknown>): string {
+  if (typeof node.caption === "string") return node.caption;
+  const captionObj = asRecord(node.caption);
+  if (captionObj && typeof captionObj.text === "string") {
+    return captionObj.text;
+  }
+  const edgeCaption = asRecord(node.edge_media_to_caption);
+  if (edgeCaption && Array.isArray(edgeCaption.edges)) {
+    const firstEdge = asRecord(edgeCaption.edges[0]);
+    const firstNode = asRecord(firstEdge?.node);
+    if (firstNode && typeof firstNode.text === "string") {
+      return firstNode.text;
+    }
+  }
+  return "";
+}
+
+function extractPublishedAt(node: Record<string, unknown>): Date {
+  const ts =
+    asNumber(node.taken_at_timestamp) ?? asNumber(node.taken_at) ?? undefined;
+  return ts ? new Date(ts * 1000) : new Date();
+}
+
+function mapIgMediaNodeToPost(
+  node: Record<string, unknown>,
+  includeVideoThumbnail: boolean
+): IgFetchedPost | null {
+  const shortcode = asString(node.shortcode) ?? asString(node.code);
+  if (!shortcode) return null;
+
+  const igPostId =
+    asString(node.id) ??
+    (asNumber(node.pk) !== undefined ? String(node.pk) : asString(node.pk)) ??
+    shortcode;
+  const permalink = `https://www.instagram.com/p/${shortcode}/`;
+  const captionRaw = extractCaptionText(node);
+  const publishedAt = extractPublishedAt(node);
+
+  let mediaType: "IMAGE" | "CAROUSEL" | "VIDEO" = "IMAGE";
+  const mediaUrls: string[] = [];
+
+  const carouselItems = Array.isArray(node.carousel_media)
+    ? node.carousel_media
+    : null;
+  const sidecarObj = asRecord(node.edge_sidecar_to_children);
+  const sidecarEdges =
+    sidecarObj && Array.isArray(sidecarObj.edges) ? sidecarObj.edges : null;
+
+  if (carouselItems && carouselItems.length > 0) {
+    mediaType = "CAROUSEL";
+    for (const rawSlide of carouselItems) {
+      const slide = asRecord(rawSlide);
+      if (!slide) continue;
+      if (isVideoMediaNode(slide) && !includeVideoThumbnail) continue;
+      const url = extractBestImageFromMediaNode(slide);
+      if (url) mediaUrls.push(url);
+    }
+  } else if (sidecarEdges && sidecarEdges.length > 0) {
+    mediaType = "CAROUSEL";
+    for (const rawEdge of sidecarEdges) {
+      const edge = asRecord(rawEdge);
+      const slide = asRecord(edge?.node);
+      if (!slide) continue;
+      if (isVideoMediaNode(slide) && !includeVideoThumbnail) continue;
+      const url = extractBestImageFromMediaNode(slide);
+      if (url) mediaUrls.push(url);
+    }
+  } else if (isVideoMediaNode(node)) {
+    mediaType = "VIDEO";
+    if (includeVideoThumbnail) {
+      const thumb = extractBestImageFromMediaNode(node);
+      if (thumb) mediaUrls.push(thumb);
+    }
+  } else {
+    mediaType = "IMAGE";
+    const url = extractBestImageFromMediaNode(node);
+    if (url) mediaUrls.push(url);
+  }
+
+  if (mediaUrls.length === 0) return null;
+
+  const validated = IgFetchedPostSchema.safeParse({
+    igPostId,
+    shortcode,
+    permalink,
+    captionRaw,
+    mediaType,
+    publishedAt,
+    mediaUrls,
+  });
+
+  return validated.success ? validated.data : null;
+}
+
+function looksLikeIgPostNode(node: Record<string, unknown>): boolean {
+  const hasCode = Boolean(asString(node.shortcode) ?? asString(node.code));
+  if (!hasCode) return false;
+  return Boolean(
+    node.image_versions2 ||
+      node.carousel_media ||
+      node.display_url ||
+      node.display_resources ||
+      node.edge_sidecar_to_children ||
+      node.media_type !== undefined ||
+      node.taken_at !== undefined ||
+      node.taken_at_timestamp !== undefined
+  );
+}
+
+function collectPostsFromUnknown(
+  value: unknown,
+  includeVideoThumbnail: boolean,
+  results: IgFetchedPost[],
+  seenShortcodes: Set<string>,
+  visited: WeakSet<object>,
+  depth: number
+): void {
+  if (depth > 35 || !value || typeof value !== "object") return;
+  if (visited.has(value)) return;
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectPostsFromUnknown(
+        item,
+        includeVideoThumbnail,
+        results,
+        seenShortcodes,
+        visited,
+        depth + 1
+      );
+    }
+    return;
+  }
+
+  const record = value as Record<string, unknown>;
+  if (looksLikeIgPostNode(record)) {
+    const mapped = mapIgMediaNodeToPost(record, includeVideoThumbnail);
+    if (mapped && !seenShortcodes.has(mapped.shortcode)) {
+      seenShortcodes.add(mapped.shortcode);
+      results.push(mapped);
+    }
+    return;
+  }
+
+  for (const child of Object.values(record)) {
+    collectPostsFromUnknown(
+      child,
+      includeVideoThumbnail,
+      results,
+      seenShortcodes,
+      visited,
+      depth + 1
+    );
+  }
+}
+
+/**
+ * Parses legacy GraphQL and modern XDT/Polaris Instagram JSON payloads into normalized posts.
+ */
+export function extractPostsFromIgPayload(
+  payload: unknown,
+  includeVideoThumbnail: boolean
+): IgFetchedPost[] {
+  const results: IgFetchedPost[] = [];
+  const seenShortcodes = new Set<string>();
+  const visited = new WeakSet<object>();
+  collectPostsFromUnknown(
+    payload,
+    includeVideoThumbnail,
+    results,
+    seenShortcodes,
+    visited,
+    0
+  );
+  return results;
+}
+
+/**
+ * Extracts Instagram posts from embedded `<script type="application/json">` text blocks.
+ */
+export function extractPostsFromScriptTexts(
+  scriptTexts: string[],
+  includeVideoThumbnail: boolean
+): IgFetchedPost[] {
+  const results: IgFetchedPost[] = [];
+  const seenShortcodes = new Set<string>();
+
+  for (const rawText of scriptTexts) {
+    const trimmed = rawText.trim();
+    if (!trimmed || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
+      continue;
+    }
+    if (
+      !trimmed.includes("image_versions2") &&
+      !trimmed.includes("display_url") &&
+      !trimmed.includes("display_resources") &&
+      !trimmed.includes("carousel_media") &&
+      !trimmed.includes("shortcode_media")
+    ) {
+      continue;
+    }
+
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const posts = extractPostsFromIgPayload(parsed, includeVideoThumbnail);
+      for (const post of posts) {
+        if (!seenShortcodes.has(post.shortcode)) {
+          seenShortcodes.add(post.shortcode);
+          results.push(post);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON script tags
+    }
+  }
+
+  return results;
+}
 
 function parseMonthRange(month: string): { start: Date; end: Date } {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month.trim());
@@ -112,86 +650,16 @@ function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
   return cookies;
 }
 
-interface IgTimelineEdgeNode {
-  id?: string;
-  shortcode?: string;
-  __typename?: string;
-  is_video?: boolean;
-  taken_at_timestamp?: number;
-  display_url?: string;
-  thumbnail_src?: string;
-  edge_media_to_caption?: {
-    edges?: Array<{ node?: { text?: string } }>;
-  };
-  edge_sidecar_to_children?: {
-    edges?: Array<{
-      node?: {
-        is_video?: boolean;
-        display_url?: string;
-      };
-    }>;
-  };
-}
-
-interface IgWebProfileResponse {
-  data?: {
-    user?: {
-      edge_owner_to_timeline_media?: {
-        edges?: Array<{ node?: IgTimelineEdgeNode }>;
-      };
-    };
-  };
-}
-
-function mapGraphNodeToPost(
-  node: IgTimelineEdgeNode,
-  includeVideoThumbnail: boolean
-): IgFetchedPost | null {
-  if (!node.shortcode) return null;
-
-  const shortcode = node.shortcode;
-  const igPostId = node.id || shortcode;
-  const permalink = `https://www.instagram.com/p/${shortcode}/`;
-  const captionRaw =
-    node.edge_media_to_caption?.edges?.[0]?.node?.text ?? "";
-  const publishedAt = node.taken_at_timestamp
-    ? new Date(node.taken_at_timestamp * 1000)
-    : new Date();
-
-  let mediaType: "IMAGE" | "CAROUSEL" | "VIDEO" = "IMAGE";
-  const mediaUrls: string[] = [];
-
-  const sidecarEdges = node.edge_sidecar_to_children?.edges;
-  if (sidecarEdges && sidecarEdges.length > 0) {
-    mediaType = "CAROUSEL";
-    for (const edge of sidecarEdges) {
-      const url = edge.node?.display_url;
-      if (url) mediaUrls.push(url);
+function mergePosts(target: IgFetchedPost[], incoming: IgFetchedPost[]): void {
+  for (const post of incoming) {
+    if (
+      !target.some(
+        (p) => p.igPostId === post.igPostId || p.shortcode === post.shortcode
+      )
+    ) {
+      target.push(post);
     }
-  } else if (node.is_video || node.__typename === "GraphVideo") {
-    mediaType = "VIDEO";
-    if (includeVideoThumbnail) {
-      const thumb = node.display_url || node.thumbnail_src;
-      if (thumb) mediaUrls.push(thumb);
-    }
-  } else {
-    mediaType = "IMAGE";
-    if (node.display_url) mediaUrls.push(node.display_url);
   }
-
-  if (mediaUrls.length === 0) return null;
-
-  const validated = IgFetchedPostSchema.safeParse({
-    igPostId,
-    shortcode,
-    permalink,
-    captionRaw,
-    mediaType,
-    publishedAt,
-    mediaUrls,
-  });
-
-  return validated.success ? validated.data : null;
 }
 
 /**
@@ -230,27 +698,18 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         const url = response.url();
         if (
           url.includes("web_profile_info") ||
-          url.includes("graphql/query")
+          url.includes("graphql/query") ||
+          url.includes("/api/v1/")
         ) {
           try {
-            const json = (await response.json()) as IgWebProfileResponse;
-            const edges =
-              json.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
-            for (const edge of edges) {
-              if (!edge.node) continue;
-              const mapped = mapGraphNodeToPost(
-                edge.node,
-                options.includeVideoThumbnail
-              );
-              if (
-                mapped &&
-                !interceptedPosts.some((p) => p.igPostId === mapped.igPostId)
-              ) {
-                interceptedPosts.push(mapped);
-              }
-            }
+            const json = (await response.json()) as unknown;
+            const extracted = extractPostsFromIgPayload(
+              json,
+              options.includeVideoThumbnail
+            );
+            mergePosts(interceptedPosts, extracted);
           } catch {
-            // Ignore non-JSON or unrelated GraphQL responses
+            // Ignore non-JSON or unrelated API responses
           }
         }
       });
@@ -261,6 +720,20 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       });
 
       await page.waitForTimeout(SCROLL_WAIT_MS);
+
+      if (interceptedPosts.length === 0) {
+        const profileScriptTexts = await page.$$eval(
+          'script[type="application/json"]',
+          (scripts) => scripts.map((s) => s.textContent ?? "")
+        );
+        mergePosts(
+          interceptedPosts,
+          extractPostsFromScriptTexts(
+            profileScriptTexts,
+            options.includeVideoThumbnail
+          )
+        );
+      }
 
       if (interceptedPosts.length > 0) {
         if (monthRange) {
@@ -338,68 +811,130 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
       const targetLinks = monthRange ? postLinks : postLinks.slice(0, limit);
       const fallbackPosts: IgFetchedPost[] = [];
+
       for (const item of targetLinks) {
         try {
           await page.goto(item.href, {
             waitUntil: "domcontentloaded",
             timeout: 30000,
           });
-          await page.waitForTimeout(1500);
+          await page
+            .waitForSelector("article img[src], main img[src]", {
+              timeout: 5000,
+            })
+            .catch(() => undefined);
+          await page.waitForTimeout(1000);
 
-          const extracted = await page.evaluate(() => {
-            const metaTitle =
-              document
-                .querySelector('meta[property="og:title"]')
-                ?.getAttribute("content") ?? "";
-            const metaDesc =
-              document
-                .querySelector('meta[property="og:description"]')
-                ?.getAttribute("content") ?? "";
-            const metaImage =
-              document
-                .querySelector('meta[property="og:image"]')
-                ?.getAttribute("content") ?? "";
-            const timeEl = document.querySelector("time[datetime]");
-            const datetime = timeEl?.getAttribute("datetime") ?? "";
+          let postData: IgFetchedPost | undefined = interceptedPosts.find(
+            (p) => p.shortcode === item.shortcode
+          );
 
-            const imgs = Array.from(
-              document.querySelectorAll("article img[src]")
-            )
-              .map((img) => img.getAttribute("src") || "")
-              .filter((src) => src.startsWith("http"));
+          if (!postData) {
+            const postScriptTexts = await page.$$eval(
+              'script[type="application/json"]',
+              (scripts) => scripts.map((s) => s.textContent ?? "")
+            );
+            const scriptPosts = extractPostsFromScriptTexts(
+              postScriptTexts,
+              options.includeVideoThumbnail
+            );
+            postData =
+              scriptPosts.find((p) => p.shortcode === item.shortcode) ??
+              scriptPosts[0];
+          }
 
-            return {
-              caption: metaDesc || metaTitle,
-              datetime,
-              mediaUrls: imgs.length > 0 ? imgs : metaImage ? [metaImage] : [],
+          if (!postData) {
+            const collectedImages: DomImageCandidate[] = [];
+            const collectVisibleImages = async () => {
+              const mapElements = (imgs: Element[]) =>
+                imgs.map((img) => ({
+                  src: img.getAttribute("src"),
+                  srcset: img.getAttribute("srcset"),
+                  alt: img.getAttribute("alt"),
+                  width: img.getAttribute("width")
+                    ? Number(img.getAttribute("width"))
+                    : null,
+                  height: img.getAttribute("height")
+                    ? Number(img.getAttribute("height"))
+                    : null,
+                  naturalWidth:
+                    img instanceof HTMLImageElement ? img.naturalWidth : null,
+                  naturalHeight:
+                    img instanceof HTMLImageElement ? img.naturalHeight : null,
+                  isAvatarOrIcon: Boolean(img.closest("header")),
+                }));
+
+              const articleImgs = await page.$$eval("article img", mapElements);
+              if (articleImgs.length > 0) return articleImgs;
+              return page.$$eval("main img", mapElements);
             };
-          });
 
-          const uniqueUrls = Array.from(new Set(extracted.mediaUrls));
-          if (uniqueUrls.length === 0) continue;
+            collectedImages.push(...(await collectVisibleImages()));
 
-          const parsed = IgFetchedPostSchema.safeParse({
-            igPostId: item.shortcode,
-            shortcode: item.shortcode,
-            permalink: item.href,
-            captionRaw: extracted.caption,
-            mediaType: uniqueUrls.length > 1 ? "CAROUSEL" : "IMAGE",
-            publishedAt: extracted.datetime
-              ? new Date(extracted.datetime)
-              : new Date(),
-            mediaUrls: uniqueUrls,
-          });
+            for (let click = 0; click < MAX_CAROUSEL_NEXT_CLICKS; click++) {
+              const nextBtn = page
+                .locator(
+                  'button[aria-label="Next"], button[aria-label="Berikutnya"]'
+                )
+                .first();
+              const isVisible = await nextBtn.isVisible().catch(() => false);
+              if (!isVisible) break;
+              await nextBtn.click().catch(() => undefined);
+              await page.waitForTimeout(450);
+              collectedImages.push(...(await collectVisibleImages()));
+            }
 
-          if (parsed.success) {
+            const meta = await page.evaluate(() => ({
+              metaTitle:
+                document
+                  .querySelector('meta[property="og:title"]')
+                  ?.getAttribute("content") ?? "",
+              metaDesc:
+                document
+                  .querySelector('meta[property="og:description"]')
+                  ?.getAttribute("content") ?? "",
+              metaImage:
+                document
+                  .querySelector('meta[property="og:image"]')
+                  ?.getAttribute("content") ?? "",
+              datetime:
+                document
+                  .querySelector("time[datetime]")
+                  ?.getAttribute("datetime") ?? "",
+            }));
+
+            const mediaUrls = extractDomPostMediaUrls({
+              images: collectedImages,
+              metaImage: meta.metaImage,
+            });
+            if (mediaUrls.length === 0) continue;
+
+            const parsed = IgFetchedPostSchema.safeParse({
+              igPostId: item.shortcode,
+              shortcode: item.shortcode,
+              permalink: item.href,
+              captionRaw: meta.metaDesc || meta.metaTitle,
+              mediaType: mediaUrls.length > 1 ? "CAROUSEL" : "IMAGE",
+              publishedAt: meta.datetime
+                ? new Date(meta.datetime)
+                : new Date(),
+              mediaUrls,
+            });
+            if (parsed.success) {
+              postData = parsed.data;
+            }
+          }
+
+          if (postData) {
             if (monthRange) {
-              if (parsed.data.publishedAt < monthRange.start) {
+              if (postData.publishedAt < monthRange.start) {
                 break;
               }
-              if (parsed.data.publishedAt > monthRange.end) {
+              if (postData.publishedAt > monthRange.end) {
                 continue;
               }
             }
-            fallbackPosts.push(parsed.data);
+            fallbackPosts.push(postData);
           }
         } catch {
           // Skip individual post errors so remaining posts still sync

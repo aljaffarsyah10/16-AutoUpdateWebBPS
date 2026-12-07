@@ -60,7 +60,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 ## 2. Bug Kritis & Sinkronisasi Logika (Prioritas Tinggi)
 
-- [ ] **Perbaiki hasil download gambar Instagram yang ter-crop (`640×640`) agar mengunduh gambar penuh (*full-resolution*)**
+- [x] **Perbaiki hasil download gambar Instagram yang ter-crop (`640×640`) agar mengunduh gambar penuh (*full-resolution*)**
   - **Root cause**: Saat ini seluruh file di `storage/downloads/` tercatat berukuran `640×640` karena `PlaywrightIgFetcher` (`src/lib/adapters/ig-fetcher.ts`) jatuh ke fallback DOM scraping dan mengambil `meta[property="og:image"]` (yang oleh Instagram selalu disajikan sebagai thumbnail kotak ter-crop `640×640`) atau `article img[src]` resolusi rendah.
   - **Perbarui intersepsi API/GraphQL modern di `src/lib/adapters/ig-fetcher.ts`**: Tambahkan parsing struktur respons Instagram terbaru (`xdt_api__v1__feed__user_timeline_graphql_connection`, `xdt_api__v1__media__shortcode__web_info`, `image_versions2.candidates`, `carousel_media`, dan JSON tertanam di `<script type="application/json">`) untuk mengambil URL gambar dengan resolusi terbesar (*original aspect ratio*, bukan `thumbnail_src` / `s640x640`).
   - **Perbaiki fallback DOM scraping di `PlaywrightIgFetcher`**:
