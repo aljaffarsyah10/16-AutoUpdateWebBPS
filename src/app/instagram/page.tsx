@@ -71,9 +71,7 @@ export default function InstagramPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [syncMode, setSyncMode] = useState<SyncMode>("recent");
-  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
-    new Date().toISOString().slice(0, 7)
-  );
+  const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [forceResync, setForceResync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummaryPayload | null>(
@@ -126,6 +124,7 @@ export default function InstagramPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      setSelectedMonth((prev) => prev || new Date().toISOString().slice(0, 7));
       void fetchPosts();
     }, 0);
 
