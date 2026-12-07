@@ -1,23 +1,48 @@
-# BPS Sitaro Content Sync
+# BPS Sitaro Content Sync (Auto-Update Berita Web BPS)
+
+![Next.js](https://img.shields.io/badge/Next.js-16.5-black?logo=next.js)
+![React](https://img.shields.io/badge/React-19.3-149eca?logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript)
+![Prisma](https://img.shields.io/badge/Prisma-7.10-2d3748?logo=prisma)
+![Playwright](https://img.shields.io/badge/Playwright-1.65-2ead33?logo=playwright)
 
 Aplikasi sinkronisasi konten otomatis dua tahap untuk **BPS Kabupaten Kepulauan Siau Tagulandang Biaro (Sitaro)**: mengambil postingan resmi Instagram `@bps_sitaro`, mengonversi media ke format `.jpg` terstandardisasi, menyediakan antarmuka kurasi redaksi, dan mempublikasikan berita secara otomatis ke portal Web BPS.
 
+![Arsitektur Pipeline BPS Sitaro Content Sync](docs/images/pipeline-overview.jpg)
+
 ---
 
-## 1. Ringkasan Arsitektur
+## 1. Ringkasan Arsitektur & Alur Kerja
 
 Sistem ini dirancang dengan arsitektur **Two-Stage Pipeline** yang terpisah agar proses pengambilan konten dan publikasi tetap idempoten, aman, dan mudah diaudit:
 
+```mermaid
+flowchart LR
+    IG["Instagram @bps_sitaro"] --> S1["Tahap 1: PlaywrightIgFetcher"]
+    S1 --> IMG["Sharp (.jpg <= max KB)"]
+    IMG --> PARSE["Caption Parser"]
+    PARSE --> DB[("SQLite + Prisma")]
+    DB --> MODE{"Mode Publikasi"}
+    MODE -->|"SEMI_AUTO"| CUR["Kurasi (/upload-queue)"]
+    MODE -->|"FULL_AUTO"| Q["Antrean Upload"]
+    CUR -->|"Approve"| Q
+    Q --> S2{"Upload Adapter"}
+    S2 -->|"PLAYWRIGHT"| PW["PlaywrightBpsUploadAdapter"]
+    S2 -->|"API"| API["ApiBpsUploadAdapter"]
+    PW --> WEB["Portal Web BPS"]
+    API --> WEB
+```
+
 ### Tahap 1 — Fetch `@bps_sitaro` & Konversi `.jpg`
-- **Adapter Pengambilan (`src/lib/adapters/ig-fetcher.ts`)**: Mengambil metadata postingan terbaru dari akun target `@bps_sitaro` (`IMAGE`, `CAROUSEL`, maupun `VIDEO` thumbnail).
+- **Adapter Pengambilan (`src/lib/adapters/ig-fetcher.ts`)**: Mengambil metadata postingan terbaru dari akun target `@bps_sitaro` (`IMAGE`, `CAROUSEL`, maupun thumbnail `VIDEO`).
 - **Idempotency**: Setiap postingan diperiksa berdasarkan `ig_post_id` di database sehingga tidak pernah diunduh ulang secara duplikat.
-- **Pemrosesan Gambar (`src/lib/services/image-processor.ts`)**: Menggunakan `sharp` untuk mengonversi seluruh gambar/slide/thumbnail ke format `.jpg` (sRGB, kualitas terkompresi sesuai batas `jpg_max_size_kb`) dan menyimpannya ke `storage/downloads/YYYY-MM/YYYYMMDD_<shortcode>_<slide_index>.jpg`.
+- **Pemrosesan Gambar (`src/lib/services/image-processor.ts`)**: Menggunakan `sharp` untuk mengonversi seluruh gambar/slide/thumbnail ke format `.jpg` (sRGB, lebar maks 1600px, kualitas adaptif sesuai `jpg_max_size_kb`) dan menyimpannya ke `storage/downloads/YYYY-MM/YYYYMMDD_<shortcode>_<slide_index>.jpg`.
 - **Parser Caption (`src/lib/services/caption-parser.ts`)**: Membersihkan hashtag (opsional), mengekstrak judul berita otomatis dari baris pertama caption, dan menyiapkan ringkasan konten.
 
 ### Tahap 2 — Kurasi & Auto-Upload ke Web BPS
 - **Mode Publikasi**:
   - **Semi-Auto (`SEMI_AUTO`)**: Postingan berstatus `READY_FOR_REVIEW` dikurasi terlebih dahulu oleh admin/operator di halaman **Antrian Upload (`/upload-queue`)** (edit judul, isi berita, kategori, dan pilih gambar utama `.jpg`), lalu diantrekan (`QUEUED_FOR_UPLOAD`).
-  - **Full-Auto (`FULL_AUTO`)**: Postingan yang berhasil diunduh langsung dijadwalkan untuk diunggah ke Web BPS oleh scheduler (`node-cron` di `src/lib/services/scheduler.ts`).
+  - **Full-Auto (`FULL_AUTO`)**: Postingan yang berhasil diunduh masuk antrean `QUEUED_FOR_UPLOAD` untuk diunggah ke Web BPS oleh scheduler (`node-cron` di `src/lib/services/scheduler.ts`).
 - **Adapter Upload (`src/lib/adapters/bps-uploader.ts`)**:
   - `PlaywrightBpsUploadAdapter`: Otomatisasi browser headless Chromium untuk login ke CMS/Web BPS, mengisi form berita, mengunggah file `.jpg`, dan menerbitkan berita.
   - `ApiBpsUploadAdapter`: Alternatif upload via REST API Web BPS menggunakan Bearer Token.
@@ -25,105 +50,105 @@ Sistem ini dirancang dengan arsitektur **Two-Stage Pipeline** yang terpisah agar
 
 ---
 
-## 2. Prasyarat & Instalasi Lokal
+## 2. Tech Stack & Halaman Aplikasi
+
+| Komponen | Teknologi |
+| :--- | :--- |
+| **Framework & UI** | Next.js `16.5` (App Router, Turbopack), React `19.3`, TypeScript `5`, Tailwind CSS `4`, shadcn/ui |
+| **Database & ORM** | SQLite (`better-sqlite3`) + Prisma ORM `7.10` (`prisma7.config.ts`) |
+| **Image Processing** | `sharp` (konversi & kompresi `.jpg`) + `jszip` (unduh batch carousel `.zip`) |
+| **Automation & Scheduler** | `playwright` (Chromium headless) + `node-cron` |
+| **Validasi & Keamanan** | `zod`, HMAC-SHA256 Session Cookie (`bps_session`), AES-256-GCM (`src/lib/crypto.ts`) |
+
+### Daftar Halaman Web
+| Rute | Fungsi |
+| :--- | :--- |
+| `/login` | Halaman login admin/operator |
+| `/dashboard` | Ringkasan metrik pipeline (post IG, file `.jpg`, antrean, published, log terbaru) |
+| `/instagram` | Manajemen Tahap 1: tombol *Sync IG Sekarang*, galeri `.jpg`, preview carousel, unduh `.jpg`/`.zip`, dan retry download |
+| `/upload-queue` | Manajemen Tahap 2: kurasi judul/isi/kategori/gambar utama, tombol approve, skip, retry, dan riwayat tayang |
+| `/logs` | Log eksekusi Tahap 1, Tahap 2, & Sistem beserta preview screenshot error Playwright |
+| `/settings` | Pengaturan target IG, batas fetch, mode publikasi, jadwal cron, serta kredensial Web BPS terenkripsi & tes koneksi |
+
+---
+
+## 3. Cara Menjalankan Program (Lokal)
 
 ### Prasyarat
 - **Node.js** versi `20.x` atau `22.x` (disarankan Node 22 LTS)
 - **npm** versi `10.x`+
-- Browser **Chromium** untuk Playwright (`npx playwright install chromium`)
+- Browser **Chromium** untuk Playwright
 
-### Langkah Instalasi
+### Langkah Instalasi & Menjalankan
 
 1. **Clone repositori dan masuk ke direktori proyek:**
    ```bash
-   git clone <url-repositori>
-   cd 16-AutoUpdateBeritaWebBPS
+   git clone https://github.com/aljaffarsyah10/16-AutoUpdateWebBPS.git
+   cd 16-AutoUpdateWebBPS
    ```
 
-2. **Install dependensi:**
+2. **Install dependensi & browser Chromium:**
    ```bash
    npm install
    npx playwright install chromium
    ```
 
-3. **Konfigurasi file environment (`.env`):**
-   Salin `.env.example` menjadi `.env`:
+3. **Siapkan file environment (`.env`):**
+   - **Windows (PowerShell):**
+     ```powershell
+     Copy-Item .env.example .env
+     ```
+   - **Linux / macOS (Bash):**
+     ```bash
+     cp .env.example .env
+     ```
+
+   Generate kunci acak yang aman dengan Node.js:
    ```bash
-   cp .env.example .env
+   node -e "console.log('AUTH_SECRET=' + require('crypto').randomBytes(24).toString('hex')); console.log('APP_ENCRYPTION_KEY=' + require('crypto').randomBytes(32).toString('hex'))"
    ```
-   Sesuaikan nilai variabel di `.env`:
+   Lalu sesuaikan isi `.env`:
    ```env
    DATABASE_URL="file:./dev.db"
-   AUTH_SECRET="ganti-dengan-string-acak-minimal-32-karakter"
-   APP_ENCRYPTION_KEY="ganti-dengan-64-karakter-hex-aes256"
+   AUTH_SECRET="ganti-dengan-string-acak-minimal-16-karakter"
+   APP_ENCRYPTION_KEY="ganti-dengan-tepat-64-karakter-hex-aes256"
    STORAGE_ROOT="./storage"
    DEFAULT_IG_USERNAME="bps_sitaro"
    ```
-   > **Tips membuat kunci acak yang aman:**
-   > ```bash
-   > node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   > ```
-   > Gunakan output 64 karakter hex tersebut untuk `APP_ENCRYPTION_KEY` (wajib tepat 64 karakter hex / 32 byte untuk AES-256-GCM) dan string acak lainnya untuk `AUTH_SECRET`.
+   > **Catatan:** `APP_ENCRYPTION_KEY` wajib tepat **64 karakter hex** (32 byte untuk AES-256-GCM).
 
-4. **Generate Prisma Client, jalankan migrasi database, dan isi data awal (seed):**
+4. **Generate Prisma Client, jalankan migrasi database, dan seed data awal:**
    ```bash
    npx prisma generate --config prisma7.config.ts
    npx prisma migrate deploy --config prisma7.config.ts
    npm run db:seed
    ```
 
----
+5. **Jalankan aplikasi:**
+   ```bash
+   # Mode development (buka http://localhost:3000)
+   npm run dev
+   ```
+   Atau untuk menjalankan mode produksi lokal:
+   ```bash
+   npm run build
+   npm run start
+   ```
 
-## 3. Akun Admin Default & Keamanan
-
-Setelah menjalankan `npm run db:seed`, akun admin default berikut akan dibuat di database:
-
-- **Email**: `admin@bpssitaro.go.id`
-- **Password**: `BpsSitaro2026!`
-- **Role**: `ADMIN`
-
-> **Penting:** Segera ubah password admin atau buat akun operator baru setelah login pertama kali di lingkungan produksi.
-
-### Keamanan Kredensial (AES-256-GCM)
-- Seluruh kredensial sensitif yang disimpan melalui halaman **Pengaturan (`/settings`)** — seperti `bps_password`, `bps_api_token`, dan `ig_session_cookie` — dienkripsi di sisi server menggunakan algoritma **AES-256-GCM** (`src/lib/crypto.ts`) dengan kunci dari `APP_ENCRYPTION_KEY`.
-- Nilai terenkripsi disimpan dalam format `<iv_hex>:<authTag_hex>:<ciphertext_hex>` di tabel `system_settings`.
-- Kredensial tidak pernah dikirim dalam bentuk plaintext ke browser/client; proses dekripsi hanya dilakukan di server-side adapter saat menjalankan sinkronisasi atau upload.
-- Jangan pernah mengubah `APP_ENCRYPTION_KEY` setelah menyimpan kredensial di database, karena data terenkripsi sebelumnya tidak akan dapat didekripsi.
-
----
-
-## 4. Cara Menjalankan
-
-```bash
-# Menjalankan server development (http://localhost:3000)
-npm run dev
-
-# Menjalankan unit test
-npm test
-
-# Memeriksa tipe TypeScript
-npm run typecheck
-
-# Memeriksa aturan ESLint
-npm run lint
-
-# Membangun aplikasi untuk produksi
-npm run build
-
-# Menjalankan aplikasi hasil build
-npm run start
-```
+6. **Perintah Verifikasi (Test, Typecheck, Lint):**
+   ```bash
+   npm test          # Menjalankan unit test (crypto, storage, caption-parser, image-processor)
+   npm run typecheck # Memeriksa tipe TypeScript
+   npm run lint      # Memeriksa aturan ESLint
+   ```
 
 ---
 
-## 5. Deployment Produksi Menggunakan Docker Compose
+## 4. Deployment Produksi Menggunakan Docker Compose
 
 Proyek ini menyediakan `Dockerfile`, `.dockerignore`, dan `docker-compose.yml` untuk deployment di VPS atau server lokal berbasis container.
 
-### Langkah Deployment
-
-1. **Siapkan file `.env` produksi** di server (di direktori yang sama dengan `docker-compose.yml`).
-   Pastikan `DATABASE_URL` mengarah ke folder yang dipetakan ke volume persisten, misalnya:
+1. **Siapkan file `.env` produksi** di direktori yang sama dengan `docker-compose.yml`:
    ```env
    DATABASE_URL="file:/app/prisma/dev.db"
    AUTH_SECRET="<isi-secret-aman>"
@@ -137,7 +162,7 @@ Proyek ini menyediakan `Dockerfile`, `.dockerignore`, dan `docker-compose.yml` u
    docker compose up -d --build
    ```
 
-3. **Jalankan migrasi & seed database di dalam container (saat instalasi pertama):**
+3. **Jalankan migrasi & seed database di dalam container (instalasi pertama):**
    ```bash
    docker compose exec bps-sitaro-sync npx prisma migrate deploy --config prisma7.config.ts
    docker compose exec bps-sitaro-sync npm run db:seed
@@ -145,39 +170,62 @@ Proyek ini menyediakan `Dockerfile`, `.dockerignore`, dan `docker-compose.yml` u
 
 4. **Verifikasi layanan berjalan:**
    - Buka `http://<ip-server>:3000`
-   - Periksa log container jika diperlukan:
+   - Pantau log container:
      ```bash
      docker compose logs -f bps-sitaro-sync
      ```
 
 ### Volume Persisten
-`docker-compose.yml` memetakan dua volume utama agar data tidak hilang saat container di-rebuild:
-- `./storage:/app/storage` — menyimpan seluruh file `.jpg` hasil unduhan (`storage/downloads/`) dan screenshot error (`storage/error-screenshots/`).
-- `./prisma:/app/prisma` — menyimpan file database SQLite (`dev.db`) dan riwayat migrasi.
+`docker-compose.yml` memetakan dua volume agar data tetap aman saat container di-rebuild:
+- `./storage:/app/storage` — menyimpan seluruh file `.jpg` (`storage/downloads/`) dan screenshot error (`storage/error-screenshots/`).
+- `./prisma:/app/prisma` — menyimpan database SQLite (`dev.db`) dan riwayat migrasi.
+
+---
+
+## 5. Akun Admin Default & Keamanan
+
+Setelah menjalankan `npm run db:seed`, akun admin default berikut akan dibuat di database:
+
+- **Email**: `admin@bpssitaro.go.id`
+- **Password**: `BpsSitaro2026!`
+- **Role**: `ADMIN`
+
+> **Penting:** Segera ubah password admin default setelah login pertama kali di lingkungan produksi.
+
+### Keamanan Kredensial (AES-256-GCM)
+- Seluruh kredensial sensitif yang disimpan melalui halaman **Pengaturan (`/settings`)** — seperti `bps_password`, `bps_api_token`, dan `ig_session_cookie` — dienkripsi di sisi server menggunakan **AES-256-GCM** (`src/lib/crypto.ts`) dengan kunci `APP_ENCRYPTION_KEY`.
+- Nilai terenkripsi disimpan dalam format `<iv_hex>:<authTag_hex>:<ciphertext_hex>` di tabel `system_settings` dan tidak pernah dikirim dalam bentuk plaintext ke browser/client.
+- Jangan mengubah `APP_ENCRYPTION_KEY` setelah menyimpan kredensial di database, karena data terenkripsi sebelumnya tidak akan dapat didekripsi.
 
 ---
 
 ## 6. Pemeliharaan Selector Web BPS & Troubleshooting
 
 ### A. Pemeliharaan Selector Web BPS (`src/lib/adapters/bps-uploader.ts`)
-Portal Web BPS dapat mengalami pembaruan tampilan/HTML sewaktu-waktu. Jika proses auto-upload Playwright gagal dengan kode error `SELECTOR_NOT_FOUND`, perbarui selector CSS pada class `PlaywrightBpsUploadAdapter` di file `src/lib/adapters/bps-uploader.ts`:
+Portal Web BPS dapat mengalami pembaruan tampilan/HTML sewaktu-waktu. Jika auto-upload Playwright gagal dengan kode `SELECTOR_NOT_FOUND`, perbarui selector CSS pada `PlaywrightBpsUploadAdapter` di `src/lib/adapters/bps-uploader.ts`:
 
-- **Form Login** (sekitar baris 258–271):
-  - Input username/email: `'input[name="username"], input[name="email"], input[type="email"]'`
-  - Input password: `'input[name="password"], input[type="password"]'`
-  - Tombol submit: `'button[type="submit"], input[type="submit"]'`
-- **Form Berita** (sekitar baris 287–328):
-  - Input judul: `'input[name="title"], input[name="judul"], #title'`
-  - Input konten/isi berita: `'textarea[name="content"], textarea[name="isi"], #content'`
-  - Dropdown kategori: `'select[name="category"], select[name="kategori"]'`
-  - Input upload gambar `.jpg`: `'input[type="file"]'`
+- **Form Login**:
+  - Username/email: `'input[name="username"], input[name="email"], input[type="email"]'`
+  - Password: `'input[name="password"], input[type="password"]'`
+  - Submit: `'button[type="submit"], input[type="submit"]'`
+- **Form Berita**:
+  - Judul: `'input[name="title"], input[name="judul"], #title'`
+  - Konten/isi berita: `'textarea[name="content"], textarea[name="isi"], #content'`
+  - Kategori: `'select[name="category"], select[name="kategori"]'`
+  - Upload gambar `.jpg`: `'input[type="file"]'`
   - Tombol terbitkan: `'button[type="submit"], button:has-text("Publish"), button:has-text("Terbitkan")'`
 
 Setelah mengubah selector, jalankan `npm run typecheck`, `npm run build`, lalu uji koneksi melalui menu **Pengaturan -> Tes Koneksi Web BPS**.
 
 ### B. Troubleshooting Screenshot Error di `/logs`
-Apabila `PlaywrightBpsUploadAdapter` mendeteksi CAPTCHA, verifikasi 2FA/OTP, atau selector form yang tidak ditemukan:
-1. Status item pada antrian akan berubah menjadi `NEEDS_MANUAL_ACTION` atau `FAILED_UPLOAD`.
-2. Playwright secara otomatis menyimpan tangkapan layar penuh halaman Web BPS saat error terjadi ke folder `storage/error-screenshots/<job_id>.png`.
-3. Buka halaman **Log Aktivitas (`/logs`)** di dashboard aplikasi untuk melihat detail pesan error dan meninjau screenshot error yang tersimpan.
-4. Jika muncul blocker CAPTCHA atau 2FA (`CAPTCHA_OR_2FA_DETECTED`), selesaikan publikasi secara manual di Web BPS menggunakan file `.jpg` yang dapat diunduh langsung (atau batch ZIP) dari halaman **Konten Instagram (`/instagram`)** atau **Antrian Upload (`/upload-queue`)**.
+Apabila `PlaywrightBpsUploadAdapter` mendeteksi CAPTCHA, 2FA/OTP, atau selector form tidak ditemukan:
+1. Status job berubah menjadi `NEEDS_MANUAL_ACTION` atau `FAILED_UPLOAD`.
+2. Screenshot penuh halaman Web BPS disimpan ke `storage/error-screenshots/<job_id>.png`.
+3. Buka halaman **Log Aktivitas (`/logs`)** untuk meninjau pesan error dan screenshot yang tersimpan.
+4. Untuk publikasi manual sementara, unduh file `.jpg` (atau batch `.zip`) dari halaman **Konten Instagram (`/instagram`)** atau **Antrian Upload (`/upload-queue`)**.
+
+---
+
+## 7. Status Pengembangan & Rencana Perbaikan
+
+Daftar bug yang ditemukan serta rencana pengembangan lanjutan (seperti perbaikan `ig_video_handling`, injeksi `ig_session_cookie`, startup hook scheduler, integrasi selector portal Web BPS asli, RBAC, dan notifikasi webhook) terdokumentasi di [`todo.md`](todo.md).
