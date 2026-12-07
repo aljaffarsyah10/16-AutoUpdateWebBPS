@@ -69,13 +69,13 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
     - Untuk post `CAROUSEL`, ambil seluruh slide penuh (dari data JSON respons/script atau navigasi slide carousel), bukan hanya 1 thumbnail.
   - **Tambahkan verifikasi & tes di `src/lib/__tests__/`**: Pastikan parser URL gambar memilih kandidat dengan dimensi terbesar / tidak ter-crop saat tersedia `image_versions2.candidates` atau `srcset`.
   - **Sediakan alur download ulang untuk file lama yang terlanjur `640×640`**: Setelah perbaikan diterapkan, jalankan sync ulang dengan `force: true` (atau tombol hapus/unduh ulang) agar file `640×640` di `storage/downloads/` dan `IgMediaFile` tergantikan dengan versi penuh.
-- [ ] **Perbaiki mismatch nilai `ig_video_handling` (`SKIP` vs `SKIP_VIDEO`)**
+- [x] **Perbaiki mismatch nilai `ig_video_handling` (`SKIP` vs `SKIP_VIDEO`)**
   - `src/app/api/settings/route.ts` dan `src/app/settings/page.tsx` menyimpan nilai `"SKIP"`, sedangkan `src/lib/services/ig-sync.service.ts` (`syncNow` & `retryPostDownload`) mengecek `videoHandling !== "SKIP_VIDEO"`. Akibatnya opsi skip video tidak pernah berjalan.
 - [x] **Gunakan `ig_session_cookie` di `PlaywrightIgFetcher`**
   - Pengaturan `ig_session_cookie` sudah disimpan terenkripsi melalui `/api/settings`, tetapi `src/lib/adapters/ig-fetcher.ts` belum membaca dan menyuntikkan cookie tersebut ke `browser.newContext()`, sehingga fetch Instagram masih rentan terkena login wall / rate limit.
-- [ ] **Jalankan `reloadScheduler()` otomatis saat server startup**
+- [x] **Jalankan `reloadScheduler()` otomatis saat server startup**
   - Saat ini `reloadScheduler()` (`src/lib/services/scheduler.ts`) hanya dipanggil ketika `PUT /api/settings` dijalankan. Perlu ditambahkan startup hook (mis. `src/instrumentation.ts`) agar cron job otomatis aktif kembali setelah server restart.
-- [ ] **Picu `bpsQueueService.processQueue()` saat sync manual dalam mode `FULL_AUTO`**
+- [x] **Picu `bpsQueueService.processQueue()` saat sync manual dalam mode `FULL_AUTO`**
   - Di `src/lib/services/ig-sync.service.ts`, mode `FULL_AUTO` membuat job dengan status `QUEUED_FOR_UPLOAD`, tetapi `syncNow()` tidak memanggil `bpsQueueService.processQueue()` (hanya `runScheduledPipeline()` yang memanggilnya). Akibatnya sync manual membuat antrean tertahan.
 
 ---
@@ -107,7 +107,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 ## 5. Keamanan, Autentikasi & Manajemen Akses
 
-- [ ] **Terapkan Role-Based Access Control (`ADMIN` vs `OPERATOR`)**
+- [x] **Terapkan Role-Based Access Control (`ADMIN` vs `OPERATOR`)**
   - `requireAuth()` di `src/lib/auth.ts` baru mengecek status login. Batasi akses pengaturan kredensial & konfigurasi sistem sensitif (`/api/settings`, manajemen user) khusus untuk role `ADMIN`.
 - [ ] **Tambahkan Proteksi Rute Server-Side (Proxy / Auth Guard)**
   - Saat ini halaman seperti `/dashboard`, `/instagram`, `/upload-queue`, `/logs`, dan `/settings` baru redirect ke `/login` di client-side setelah API mengembalikan `401`. Tambahkan guard di level server/proxy agar halaman terproteksi sebelum dirender.
@@ -118,7 +118,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 ## 6. UI/UX, Notifikasi & Operasional
 
-- [ ] **Tampilkan Identitas User Login di `Topbar`**
+- [x] **Tampilkan Identitas User Login di `Topbar`**
   - `src/components/layout/Topbar.tsx` masih menampilkan teks statis `"Operator BPS"`. Hubungkan dengan `/api/auth/me` untuk menampilkan nama dan role user yang sedang aktif.
 - [ ] **Integrasikan Notifikasi Webhook (Telegram / WhatsApp / Email)**
   - Kirim notifikasi otomatis ketika pipeline berhasil publish, gagal upload, atau berhenti karena `NEEDS_MANUAL_ACTION` (CAPTCHA/2FA/perubahan form).

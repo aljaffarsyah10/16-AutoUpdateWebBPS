@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,11 @@ export interface TopbarProps {
   onMenuOpen: () => void;
 }
 
+interface ActiveUser {
+  name: string;
+  role: "ADMIN" | "OPERATOR";
+}
+
 /**
  * Institutional application header with page title, live pipeline status indicator, and logout link.
  */
@@ -41,7 +46,48 @@ export function Topbar({
 }: TopbarProps) {
   const router = useRouter();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [activeUser, setActiveUser] = useState<ActiveUser | null>(null);
+  const [isLoadingUser, setIsLoadingUser] = useState(true);
   const statusInfo = PIPELINE_STATUS_MAP[pipelineStatus];
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    async function fetchActiveUser() {
+      try {
+        const response = await fetch("/api/auth/me", {
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+
+        const payload = (await response.json()) as {
+          success?: boolean;
+          data?: { user?: ActiveUser };
+        };
+
+        if (active && payload.success && payload.data?.user) {
+          setActiveUser({
+            name: payload.data.user.name,
+            role: payload.data.user.role,
+          });
+        }
+      } catch {
+        // Ignore abort and transient fetch errors in header display
+      } finally {
+        if (active) {
+          setIsLoadingUser(false);
+        }
+      }
+    }
+
+    void fetchActiveUser();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   async function handleLogout() {
     if (isLoggingOut) return;
@@ -85,9 +131,24 @@ export function Topbar({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden text-xs text-muted-foreground md:inline">
-            Operator BPS
-          </span>
+          {activeUser ? (
+            <div className="hidden items-center gap-2 text-xs md:flex">
+              <span className="font-medium text-foreground">
+                {activeUser.name}
+              </span>
+              <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-text-secondary">
+                {activeUser.role}
+              </span>
+            </div>
+          ) : isLoadingUser ? (
+            <span className="hidden text-xs text-muted-foreground md:inline">
+              Memuat pengguna...
+            </span>
+          ) : (
+            <span className="hidden text-xs text-muted-foreground md:inline">
+              Pengguna BPS
+            </span>
+          )}
           <button
             type="button"
             onClick={() => void handleLogout()}

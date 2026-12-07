@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api-response";
 import {
   ApiBpsUploadAdapter,
@@ -8,7 +8,7 @@ import {
 import { getSetting } from "@/lib/services/settings.service";
 
 export async function POST() {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

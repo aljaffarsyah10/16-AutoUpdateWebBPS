@@ -147,3 +147,50 @@ export async function requireAuth(): Promise<
   }
   return { user };
 }
+
+export function authorizeRole(
+  user: SessionUser | null,
+  allowedRoles: Array<SessionUser["role"]>
+):
+  | { user: SessionUser; errorResponse?: never }
+  | { user?: never; errorResponse: NextResponse<ApiErrorResponse> } {
+  if (!user) {
+    return {
+      errorResponse: apiError(
+        "UNAUTHORIZED",
+        "Autentikasi diperlukan untuk mengakses endpoint ini.",
+        401
+      ),
+    };
+  }
+
+  if (!allowedRoles.includes(user.role)) {
+    const message =
+      allowedRoles.length === 1 && allowedRoles[0] === "ADMIN"
+        ? "Akses ditolak: hanya Admin yang diizinkan."
+        : "Akses ditolak: role Anda tidak memiliki izin untuk mengakses endpoint ini.";
+
+    return {
+      errorResponse: apiError("FORBIDDEN", message, 403),
+    };
+  }
+
+  return { user };
+}
+
+export async function requireRole(
+  allowedRoles: Array<SessionUser["role"]>
+): Promise<
+  | { user: SessionUser; errorResponse?: never }
+  | { user?: never; errorResponse: NextResponse<ApiErrorResponse> }
+> {
+  const user = await getSessionUser();
+  return authorizeRole(user, allowedRoles);
+}
+
+export async function requireAdmin(): Promise<
+  | { user: SessionUser; errorResponse?: never }
+  | { user?: never; errorResponse: NextResponse<ApiErrorResponse> }
+> {
+  return requireRole(["ADMIN"]);
+}

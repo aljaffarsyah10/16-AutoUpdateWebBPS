@@ -19,7 +19,7 @@ export async function runScheduledPipeline(): Promise<void> {
     },
   });
 
-  await igSyncService.syncNow();
+  await igSyncService.syncNow({ skipQueueTrigger: true });
 
   const publishMode = await getSetting("publish_mode", "SEMI_AUTO");
   if (publishMode === "FULL_AUTO") {
@@ -49,7 +49,9 @@ export async function reloadScheduler(): Promise<{
   }
 
   globalForScheduler.bpsCronTask = cron.schedule(cronExpression, () => {
-    void runScheduledPipeline();
+    void runScheduledPipeline().catch((error) => {
+      console.error("[scheduler] Gagal menjalankan pipeline terjadwal:", error);
+    });
   });
   globalForScheduler.bpsCronExpression = cronExpression;
 

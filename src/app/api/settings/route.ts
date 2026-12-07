@@ -1,7 +1,7 @@
 import cron from "node-cron";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api-response";
 import { encryptSecret } from "@/lib/crypto";
 import { getSchedulerStatus, reloadScheduler } from "@/lib/services/scheduler";
@@ -69,7 +69,10 @@ function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
       ig_target_username: map.get("ig_target_username") || "bps_sitaro",
       ig_fetch_limit: Number(map.get("ig_fetch_limit") || "10") || 10,
       ig_video_handling:
-        map.get("ig_video_handling") === "SKIP" ? "SKIP" : "THUMBNAIL_ONLY",
+        map.get("ig_video_handling") === "SKIP" ||
+        map.get("ig_video_handling") === "SKIP_VIDEO"
+          ? "SKIP"
+          : "THUMBNAIL_ONLY",
       jpg_max_size_kb: Number(map.get("jpg_max_size_kb") || "2048") || 2048,
       publish_mode:
         map.get("publish_mode") === "FULL_AUTO" ? "FULL_AUTO" : "SEMI_AUTO",
@@ -93,7 +96,7 @@ function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
 }
 
 export async function GET() {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -114,7 +117,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

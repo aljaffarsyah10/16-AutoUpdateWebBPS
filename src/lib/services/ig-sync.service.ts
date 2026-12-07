@@ -28,6 +28,7 @@ export interface IgSyncOptions {
   mode?: "recent" | "month";
   month?: string;
   force?: boolean;
+  skipQueueTrigger?: boolean;
 }
 
 export interface IgSyncSummary {
@@ -94,12 +95,14 @@ export interface IgSyncSettingsReader {
 export interface IgSyncServiceDeps {
   db?: typeof prisma;
   settings?: IgSyncSettingsReader;
+  onFullAutoQueued?: () => Promise<unknown>;
 }
 
 export class IgSyncService {
   private readonly adapter: IIgFetcherAdapter;
   private readonly db: typeof prisma;
   private readonly settings: IgSyncSettingsReader;
+  private readonly onFullAutoQueued: () => Promise<unknown>;
 
   constructor(adapter?: IIgFetcherAdapter, deps?: IgSyncServiceDeps) {
     this.adapter = adapter ?? new PlaywrightIgFetcher();
@@ -109,6 +112,14 @@ export class IgSyncService {
       getSettingNumber,
       getSettingBoolean,
     };
+    this.onFullAutoQueued =
+      deps?.onFullAutoQueued ??
+      (async () => {
+        const { bpsQueueService } = await import(
+          "@/lib/services/bps-queue.service"
+        );
+        return bpsQueueService.processQueue();
+      });
   }
 
   isRunning(): boolean {
@@ -155,7 +166,8 @@ export class IgSyncService {
         "ig_video_handling",
         "THUMBNAIL_ONLY"
       );
-      const includeVideoThumbnail = videoHandling !== "SKIP_VIDEO";
+      const includeVideoThumbnail =
+        videoHandling !== "SKIP" && videoHandling !== "SKIP_VIDEO";
       const rawSessionCookie = await this.settings.getSetting(
         "ig_session_cookie",
         ""
@@ -246,6 +258,23 @@ export class IgSyncService {
           }),
         },
       });
+
+      if (downloadedCount > 0 && !options?.skipQueueTrigger) {
+        const publishMode = await this.settings.getSetting(
+          "publish_mode",
+          "SEMI_AUTO"
+        );
+        if (publishMode === "FULL_AUTO") {
+          try {
+            await this.onFullAutoQueued();
+          } catch (queueError) {
+            console.error(
+              "Gagal memproses antrean upload BPS setelah sync FULL_AUTO:",
+              queueError
+            );
+          }
+        }
+      }
 
       return {
         started: true,
@@ -451,13 +480,16 @@ export class IgSyncService {
     const monthNum = String(post.publishedAt.getUTCMonth() + 1).padStart(2, "0");
     const month = `${year}-${monthNum}`;
 
+    const includeVideoThumbnail =
+      videoHandling !== "SKIP" && videoHandling !== "SKIP_VIDEO";
+
     const fetchOptions: IgFetchOptions & {
       month?: string;
       sessionCookie?: string;
     } = {
       username,
       limit: 20,
-      includeVideoThumbnail: videoHandling !== "SKIP_VIDEO",
+      includeVideoThumbnail,
       month,
       ...(sessionCookie ? { sessionCookie } : {}),
     };
