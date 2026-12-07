@@ -88,7 +88,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
   - Tambahkan opsi filter tanggal (`since` / `until`) pada sync manual dan pelacakan cursor `published_at` / `ig_post_id` terakhir agar proses sync lebih efisien.
 - [x] **Tambahkan Fitur Hapus Post & Pembersihan File `.jpg` Lokal**
   - Sediakan aksi hapus item di halaman `/instagram` beserta penghapusan file `.jpg` terkait di `storage/downloads/` agar tidak menyisakan file yatim (*orphan files*).
-- [ ] **Tambahkan Fitur Hapus Massal (Bulk Delete & Hapus Semua) untuk File yang Sudah Di-download**
+- [x] **Tambahkan Fitur Hapus Massal (Bulk Delete & Hapus Semua) untuk File yang Sudah Di-download**
   - Sediakan endpoint API (misal `POST /api/instagram/posts/bulk-delete` atau `DELETE /api/instagram/posts`) yang mendukung penghapusan berdasarkan daftar `ids` terpilih, per bulan (`YYYY-MM`), maupun **hapus semua** seluruh post & file `.jpg` yang sudah diunduh di `storage/downloads/` (beserta record `IgPost`/`IgMediaFile` dan guard/opsi konfirmasi untuk post yang sudah `PUBLISHED`).
   - Di halaman `/instagram` (`src/app/instagram/page.tsx`), tambahkan checkbox seleksi multi-item + tombol **"Pilih Semua"**, **"Hapus Terpilih"**, dan **"Hapus Semua"** dengan dialog konfirmasi yang jelas serta ringkasan jumlah file/post yang terhapus.
   - Tambahkan unit/integration test di `src/lib/__tests__/` untuk memastikan seluruh file fisik di `storage/downloads/` dan record DB terhapus bersih tanpa error jika ada file fisik yang sudah hilang (`ENOENT`).

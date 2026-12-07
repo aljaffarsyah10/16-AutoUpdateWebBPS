@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  AlertTriangle,
   Image as ImageIcon,
   Layers,
   RefreshCw,
@@ -16,6 +17,14 @@ import { AppShell } from "@/components/layout/AppShell";
 import type { PipelineHealthStatus } from "@/components/layout/Topbar";
 import { PipelineStatusBadge } from "@/components/shared/PipelineStatusBadge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { IgFetchStatus } from "@/generated/prisma/enums";
 import {
@@ -79,6 +88,15 @@ export default function InstagramPage() {
   );
   const [retryingPostId, setRetryingPostId] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [bulkConfirm, setBulkConfirm] = useState<{
+    mode: "selected" | "all";
+    targetIds: string[];
+    totalCount: number;
+    publishedCount: number;
+  } | null>(null);
+  const [confirmPublishedChecked, setConfirmPublishedChecked] = useState(false);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
     {}
@@ -112,6 +130,8 @@ export default function InstagramPage() {
 
       setPosts(payload.data.posts);
       setSyncRunning(payload.data.syncRunning);
+      const validIds = new Set(payload.data.posts.map((post) => post.id));
+      setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
     } catch {
       setNotice({
         tone: "error",
@@ -207,6 +227,158 @@ export default function InstagramPage() {
       );
     });
   }, [posts, searchQuery, statusFilter]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const allVisibleSelected = useMemo(
+    () =>
+      filteredPosts.length > 0 &&
+      filteredPosts.every((post) => selectedIdSet.has(post.id)),
+    [filteredPosts, selectedIdSet]
+  );
+
+  function toggleSelectPost(postId: string) {
+    setSelectedIds((prev) =>
+      prev.includes(postId)
+        ? prev.filter((id) => id !== postId)
+        : [...prev, postId]
+    );
+  }
+
+  function handleToggleSelectAllVisible() {
+    if (filteredPosts.length === 0) return;
+    const visibleIds = filteredPosts.map((post) => post.id);
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
+
+  function openBulkDeleteConfirm(mode: "selected" | "all") {
+    if (isBulkDeleting || deletingPostId !== null) return;
+
+    if (mode === "selected") {
+      if (selectedIds.length === 0) return;
+      const targetPosts = posts.filter((post) => selectedIdSet.has(post.id));
+      const publishedCount = targetPosts.filter(
+        (post) => post.publishJob?.uploadStatus === "PUBLISHED"
+      ).length;
+      setConfirmPublishedChecked(false);
+      setBulkConfirm({
+        mode: "selected",
+        targetIds: selectedIds,
+        totalCount: targetPosts.length,
+        publishedCount,
+      });
+      return;
+    }
+
+    if (posts.length === 0) return;
+    const publishedCount = posts.filter(
+      (post) => post.publishJob?.uploadStatus === "PUBLISHED"
+    ).length;
+    setConfirmPublishedChecked(false);
+    setBulkConfirm({
+      mode: "all",
+      targetIds: [],
+      totalCount: posts.length,
+      publishedCount,
+    });
+  }
+
+  async function handleConfirmBulkDelete() {
+    if (!bulkConfirm || isBulkDeleting) return;
+    if (bulkConfirm.publishedCount > 0 && !confirmPublishedChecked) return;
+
+    setIsBulkDeleting(true);
+    setNotice(null);
+
+    try {
+      const response = await fetch("/api/instagram/posts/bulk-delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          mode: bulkConfirm.mode,
+          ids:
+            bulkConfirm.mode === "selected" ? bulkConfirm.targetIds : undefined,
+          confirmPublished:
+            bulkConfirm.publishedCount > 0 ? confirmPublishedChecked : false,
+        }),
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response.json().catch(() => null)) as ApiResponse<{
+        deletedPosts: number;
+        deletedFiles: number;
+        missingFiles: number;
+      }> | null;
+
+      if (!response.ok || !payload?.success) {
+        if (response.status === 409 && payload && !payload.success) {
+          const details = payload.error.details as
+            | { publishedCount?: number }
+            | undefined;
+          const serverPublishedCount =
+            typeof details?.publishedCount === "number" &&
+            details.publishedCount > 0
+              ? details.publishedCount
+              : Math.max(1, bulkConfirm.publishedCount);
+          setBulkConfirm((prev) =>
+            prev ? { ...prev, publishedCount: serverPublishedCount } : null
+          );
+          setConfirmPublishedChecked(false);
+          return;
+        }
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal menghapus postingan Instagram secara massal.",
+        });
+        setBulkConfirm(null);
+        return;
+      }
+
+      const { deletedPosts, deletedFiles, missingFiles } = payload.data;
+      if (bulkConfirm.mode === "all") {
+        setSelectedIds([]);
+        setSelectedPostId(null);
+      } else {
+        const deletedSet = new Set(bulkConfirm.targetIds);
+        setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+        if (selectedPostId && deletedSet.has(selectedPostId)) {
+          setSelectedPostId(null);
+        }
+      }
+
+      setBulkConfirm(null);
+      setNotice({
+        tone: "success",
+        message: `Berhasil menghapus ${deletedPosts} postingan dan ${deletedFiles} file lokal${
+          missingFiles > 0 ? ` (${missingFiles} file sudah hilang dari disk)` : ""
+        }.`,
+      });
+
+      await fetchPosts();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat menghapus postingan massal.",
+      });
+      setBulkConfirm(null);
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  }
 
   async function handleSyncNow() {
     if (isSyncing) return;
@@ -336,6 +508,7 @@ export default function InstagramPage() {
       }
 
       setPosts((prev) => prev.filter((item) => item.id !== postId));
+      setSelectedIds((prev) => prev.filter((id) => id !== postId));
       setNotice({
         tone: "success",
         message:
@@ -537,6 +710,64 @@ export default function InstagramPage() {
             </div>
           </div>
 
+          {posts.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleToggleSelectAllVisible}
+                  disabled={
+                    filteredPosts.length === 0 ||
+                    isBulkDeleting ||
+                    deletingPostId !== null
+                  }
+                >
+                  {allVisibleSelected ? "Batal Pilih Semua" : "Pilih Semua"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => openBulkDeleteConfirm("selected")}
+                  disabled={
+                    selectedIds.length === 0 ||
+                    isBulkDeleting ||
+                    deletingPostId !== null
+                  }
+                  className="gap-1.5"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Hapus Terpilih ({selectedIds.length})</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openBulkDeleteConfirm("all")}
+                  disabled={
+                    posts.length === 0 ||
+                    isBulkDeleting ||
+                    deletingPostId !== null
+                  }
+                  className="gap-1.5 border-status-danger-border text-status-danger hover:bg-status-danger-bg hover:text-status-danger"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Hapus Semua</span>
+                </Button>
+              </div>
+
+              {selectedIds.length > 0 && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {selectedIds.length} postingan dipilih
+                </span>
+              )}
+            </div>
+          )}
+
           {notice && (
             <div
               role={notice.tone === "error" ? "alert" : "status"}
@@ -623,12 +854,33 @@ export default function InstagramPage() {
                 const isPublished =
                   post.publishJob?.uploadStatus === "PUBLISHED";
                 const isDeleting = deletingPostId === post.id;
+                const isChecked = selectedIdSet.has(post.id);
 
                 return (
                   <div
                     key={post.id}
-                    className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors duration-150 hover:border-primary/40"
+                    className={cn(
+                      "group relative flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors duration-150 hover:border-primary/40",
+                      isChecked
+                        ? "border-[#005B96] ring-2 ring-[#005B96]/20"
+                        : "border-border"
+                    )}
                   >
+                    <label
+                      onClick={(event) => event.stopPropagation()}
+                      className="absolute top-3 left-3 z-10 inline-flex cursor-pointer items-center justify-center rounded-md border border-border bg-card/90 p-1.5 shadow-xs backdrop-blur-xs transition-colors hover:bg-card"
+                      title={`Pilih postingan ${post.shortcode}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectPost(post.id)}
+                        disabled={isBulkDeleting || isDeleting}
+                        aria-label={`Pilih postingan ${post.shortcode}`}
+                        className="h-4 w-4 cursor-pointer rounded border-input accent-[#005B96]"
+                      />
+                    </label>
+
                     <button
                       type="button"
                       onClick={() => setSelectedPostId(post.id)}
@@ -740,6 +992,108 @@ export default function InstagramPage() {
         onRetryDownload={handleRetryDownload}
         isRetrying={retryingPostId === selectedPost?.id}
       />
+
+      <Dialog
+        open={bulkConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open && !isBulkDeleting) {
+            setBulkConfirm(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {bulkConfirm?.mode === "all"
+                ? "Hapus Semua Postingan Instagram?"
+                : `Hapus ${bulkConfirm?.totalCount ?? 0} Postingan Terpilih?`}
+            </DialogTitle>
+            <DialogDescription>
+              {bulkConfirm?.mode === "all"
+                ? `Seluruh ${bulkConfirm.totalCount} postingan Instagram, file .jpg lokal di penyimpanan, dan riwayat antrean terkait akan dihapus permanen.`
+                : `${bulkConfirm?.totalCount ?? 0} postingan terpilih beserta seluruh file .jpg lokal di penyimpanan dan riwayat antrean terkait akan dihapus permanen.`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {bulkConfirm && bulkConfirm.publishedCount > 0 && (
+            <div className="space-y-3 rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger">
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <p>
+                  Terdapat{" "}
+                  <span className="font-semibold tabular-nums">
+                    {bulkConfirm.publishedCount}
+                  </span>{" "}
+                  postingan yang sudah berstatus{" "}
+                  <span className="font-mono font-semibold">PUBLISHED</span> di
+                  Web BPS.
+                </p>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground select-none">
+                <input
+                  type="checkbox"
+                  checked={confirmPublishedChecked}
+                  onChange={(event) =>
+                    setConfirmPublishedChecked(event.target.checked)
+                  }
+                  disabled={isBulkDeleting}
+                  className="h-4 w-4 rounded border-input accent-[#005B96]"
+                />
+                <span>
+                  Ya, saya mengerti dan tetap hapus postingan yang sudah
+                  PUBLISHED
+                </span>
+              </label>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBulkConfirm(null)}
+              disabled={isBulkDeleting}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleConfirmBulkDelete()}
+              disabled={
+                isBulkDeleting ||
+                (bulkConfirm !== null &&
+                  bulkConfirm.publishedCount > 0 &&
+                  !confirmPublishedChecked)
+              }
+              className="gap-1.5"
+            >
+              {isBulkDeleting ? (
+                <>
+                  <RefreshCw
+                    className="h-3.5 w-3.5 animate-spin"
+                    strokeWidth={1.5}
+                  />
+                  <span>Menghapus...</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>
+                    {bulkConfirm?.mode === "all"
+                      ? "Hapus Semua"
+                      : "Hapus Terpilih"}
+                  </span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

@@ -89,6 +89,7 @@ export default function SettingsPage() {
   const [igSessionCookieInput, setIgSessionCookieInput] = useState("");
 
   const [isLoading, setIsLoading] = useState(true);
+  const [isForbidden, setIsForbidden] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [notice, setNotice] = useState<{
@@ -110,6 +111,11 @@ export default function SettingsPage() {
 
         if (response.status === 401) {
           router.replace("/login");
+          return;
+        }
+
+        if (response.status === 403) {
+          setIsForbidden(true);
           return;
         }
 
@@ -260,6 +266,20 @@ export default function SettingsPage() {
 
   return (
     <AppShell title="Pengaturan">
+      {isForbidden ? (
+        <div className="rounded-xl border border-status-danger-border bg-status-danger-bg p-6 text-sm text-status-danger">
+          <div className="flex items-start gap-3">
+            <Lock className="mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="font-semibold">Akses Ditolak (Khusus Admin)</p>
+              <p>
+                Halaman pengaturan dan kredensial Web BPS hanya dapat diakses oleh
+                pengguna dengan role <span className="font-mono font-semibold">ADMIN</span>.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
       <form onSubmit={handleSave} className="space-y-6">
         {notice && (
           <div
@@ -812,6 +832,7 @@ export default function SettingsPage() {
           </Button>
         </div>
       </form>
+      )}
     </AppShell>
   );
 }
