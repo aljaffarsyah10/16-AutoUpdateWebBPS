@@ -16,6 +16,8 @@ export interface IgFetchOptions {
   username: string;
   limit: number;
   includeVideoThumbnail: boolean;
+  month?: string;
+  sessionCookie?: string;
 }
 
 /**

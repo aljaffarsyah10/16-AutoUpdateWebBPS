@@ -1,13 +1,34 @@
+import fs from "node:fs/promises";
 import { prisma } from "@/lib/prisma";
-import type { IIgFetcherAdapter, IgFetchedPost } from "@/lib/adapters/types";
+import type {
+  IgFetchOptions,
+  IgFetchedPost,
+  IIgFetcherAdapter,
+} from "@/lib/adapters/types";
 import { PlaywrightIgFetcher } from "@/lib/adapters/ig-fetcher";
 import { processImageToJpg } from "@/lib/services/image-processor";
 import { parseCaption } from "@/lib/services/caption-parser";
+import {
+  isDateInMonth,
+  parseMonthRange,
+} from "@/lib/services/month-filter";
 import {
   getSetting,
   getSettingBoolean,
   getSettingNumber,
 } from "@/lib/services/settings.service";
+import {
+  computeBufferSha256,
+  findSameDateFilesInStorage,
+  hasFileOnDisk,
+  resolveStoragePath,
+} from "@/lib/storage";
+
+export interface IgSyncOptions {
+  mode?: "recent" | "month";
+  month?: string;
+  force?: boolean;
+}
 
 export interface IgSyncSummary {
   started: boolean;
@@ -17,6 +38,13 @@ export interface IgSyncSummary {
   skippedCount: number;
   failedCount: number;
   message: string;
+}
+
+export interface DeleteIgPostResult {
+  ok: boolean;
+  statusCode?: number;
+  message: string;
+  deletedFilesCount: number;
 }
 
 const globalForSync = globalThis as unknown as {
@@ -40,18 +68,54 @@ async function downloadImageBuffer(url: string): Promise<Buffer> {
   return Buffer.from(arrayBuffer);
 }
 
+async function removeStorageFiles(relativePaths: string[]): Promise<number> {
+  let deletedCount = 0;
+  for (const relPath of relativePaths) {
+    try {
+      const absPath = resolveStoragePath(relPath);
+      await fs.unlink(absPath);
+      deletedCount += 1;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT") {
+        throw error;
+      }
+    }
+  }
+  return deletedCount;
+}
+
+export interface IgSyncSettingsReader {
+  getSetting(key: string, defaultValue?: string): Promise<string>;
+  getSettingNumber(key: string, defaultValue: number): Promise<number>;
+  getSettingBoolean(key: string, defaultValue: boolean): Promise<boolean>;
+}
+
+export interface IgSyncServiceDeps {
+  db?: typeof prisma;
+  settings?: IgSyncSettingsReader;
+}
+
 export class IgSyncService {
   private readonly adapter: IIgFetcherAdapter;
+  private readonly db: typeof prisma;
+  private readonly settings: IgSyncSettingsReader;
 
-  constructor(adapter?: IIgFetcherAdapter) {
+  constructor(adapter?: IIgFetcherAdapter, deps?: IgSyncServiceDeps) {
     this.adapter = adapter ?? new PlaywrightIgFetcher();
+    this.db = deps?.db ?? prisma;
+    this.settings = deps?.settings ?? {
+      getSetting,
+      getSettingNumber,
+      getSettingBoolean,
+    };
   }
 
   isRunning(): boolean {
     return Boolean(globalForSync.igSyncRunning);
   }
 
-  async syncNow(): Promise<IgSyncSummary> {
+  async syncNow(options?: IgSyncOptions): Promise<IgSyncSummary> {
     if (globalForSync.igSyncRunning) {
       return {
         started: false,
@@ -71,51 +135,100 @@ export class IgSyncService {
     let failedCount = 0;
 
     try {
-      const username = await getSetting(
+      const mode = options?.mode ?? "recent";
+      const month = options?.month;
+      const force = Boolean(options?.force);
+
+      if (mode === "month") {
+        if (!month) {
+          throw new Error("Parameter month (YYYY-MM) wajib diisi untuk mode month.");
+        }
+        parseMonthRange(month);
+      }
+
+      const username = await this.settings.getSetting(
         "ig_target_username",
         process.env.DEFAULT_IG_USERNAME || "bps_sitaro"
       );
-      const limit = await getSettingNumber("ig_fetch_limit", 10);
-      const videoHandling = await getSetting(
+      const limit = await this.settings.getSettingNumber("ig_fetch_limit", 10);
+      const videoHandling = await this.settings.getSetting(
         "ig_video_handling",
         "THUMBNAIL_ONLY"
       );
       const includeVideoThumbnail = videoHandling !== "SKIP_VIDEO";
+      const rawSessionCookie = await this.settings.getSetting(
+        "ig_session_cookie",
+        ""
+      );
+      const sessionCookie = rawSessionCookie.trim() || undefined;
 
-      const posts = await this.adapter.fetchRecentPosts({
+      const fetchOptions: IgFetchOptions & {
+        month?: string;
+        sessionCookie?: string;
+      } = {
         username,
         limit,
         includeVideoThumbnail,
-      });
+        ...(mode === "month" && month ? { month } : {}),
+        ...(sessionCookie ? { sessionCookie } : {}),
+      };
+
+      const fetchedPosts = await this.adapter.fetchRecentPosts(fetchOptions);
+      const posts =
+        mode === "month" && month
+          ? fetchedPosts.filter((p) => isDateInMonth(p.publishedAt, month))
+          : fetchedPosts;
 
       discoveredCount = posts.length;
 
       for (const fetched of posts) {
-        const existing = await prisma.igPost.findUnique({
+        const existing = await this.db.igPost.findUnique({
           where: { igPostId: fetched.igPostId },
           include: { mediaFiles: true },
         });
 
         if (
+          !force &&
           existing &&
           existing.fetchStatus === "DOWNLOADED" &&
           existing.mediaFiles.length > 0
         ) {
-          skippedCount += 1;
-          continue;
+          const allFilesExist = (
+            await Promise.all(
+              existing.mediaFiles.map((mf) => hasFileOnDisk(mf.filePath))
+            )
+          ).every(Boolean);
+
+          if (allFilesExist) {
+            skippedCount += 1;
+            continue;
+          }
         }
 
-        const ok = await this.processSinglePost(fetched);
-        if (ok) {
+        if (existing && existing.mediaFiles.length > 0) {
+          await removeStorageFiles(
+            existing.mediaFiles.map((mf) => mf.filePath)
+          );
+        }
+
+        const outcome = await this.processPostWithDedup(fetched, {
+          force,
+          existedBefore: Boolean(existing),
+        });
+
+        if (outcome === "downloaded") {
           downloadedCount += 1;
+        } else if (outcome === "skipped") {
+          skippedCount += 1;
         } else {
           failedCount += 1;
         }
       }
 
-      const message = `Sync @${username}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.`;
+      const modeLabel = mode === "month" && month ? ` (${month})` : "";
+      const message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.`;
 
-      await prisma.activityLog.create({
+      await this.db.activityLog.create({
         data: {
           stage: "STAGE_1",
           action: "SYNC_INSTAGRAM",
@@ -123,6 +236,9 @@ export class IgSyncService {
           message,
           metadataJson: JSON.stringify({
             username,
+            mode,
+            month: month ?? null,
+            force,
             discoveredCount,
             downloadedCount,
             skippedCount,
@@ -144,7 +260,7 @@ export class IgSyncService {
       const errorMessage =
         error instanceof Error ? error.message : "Gagal sinkronisasi Instagram.";
 
-      await prisma.activityLog.create({
+      await this.db.activityLog.create({
         data: {
           stage: "STAGE_1",
           action: "SYNC_INSTAGRAM",
@@ -168,7 +284,34 @@ export class IgSyncService {
   }
 
   async processSinglePost(fetched: IgFetchedPost): Promise<boolean> {
-    const post = await prisma.igPost.upsert({
+    const outcome = await this.processPostWithDedup(fetched, { force: true });
+    return outcome === "downloaded";
+  }
+
+  private async processPostWithDedup(
+    fetched: IgFetchedPost,
+    options?: { force?: boolean; existedBefore?: boolean }
+  ): Promise<"downloaded" | "skipped" | "failed"> {
+    const force = Boolean(options?.force);
+    const existedBefore = Boolean(options?.existedBefore);
+
+    const existingSameDateHashes = new Set<string>();
+    if (!force) {
+      const sameDateFiles = await findSameDateFilesInStorage(
+        fetched.publishedAt
+      );
+      for (const relPath of sameDateFiles) {
+        try {
+          const abs = resolveStoragePath(relPath);
+          const buf = await fs.readFile(abs);
+          existingSameDateHashes.add(computeBufferSha256(buf));
+        } catch {
+          // Ignore missing/unreadable files
+        }
+      }
+    }
+
+    const post = await this.db.igPost.upsert({
       where: { igPostId: fetched.igPostId },
       update: {
         captionRaw: fetched.captionRaw,
@@ -191,10 +334,15 @@ export class IgSyncService {
     });
 
     try {
-      const maxSizeKb = await getSettingNumber("jpg_max_size_kb", 2048);
+      const maxSizeKb = await this.settings.getSettingNumber(
+        "jpg_max_size_kb",
+        2048
+      );
 
       // Clean previous partial files if retrying
-      await prisma.igMediaFile.deleteMany({ where: { igPostId: post.id } });
+      await this.db.igMediaFile.deleteMany({ where: { igPostId: post.id } });
+
+      let savedSlidesCount = 0;
 
       for (let i = 0; i < fetched.mediaUrls.length; i += 1) {
         const slideIndex = i + 1;
@@ -206,7 +354,18 @@ export class IgSyncService {
           maxSizeKb,
         });
 
-        await prisma.igMediaFile.create({
+        const processedBuffer = await fs.readFile(processed.absolutePath);
+        const contentHash = computeBufferSha256(processedBuffer);
+
+        if (!force && existingSameDateHashes.has(contentHash)) {
+          await fs.rm(processed.absolutePath, { force: true });
+          continue;
+        }
+
+        existingSameDateHashes.add(contentHash);
+        savedSlidesCount += 1;
+
+        await this.db.igMediaFile.create({
           data: {
             igPostId: post.id,
             slideIndex,
@@ -215,12 +374,29 @@ export class IgSyncService {
             fileSize: processed.fileSize,
             width: processed.width,
             height: processed.height,
-            isPrimary: slideIndex === 1,
+            isPrimary: savedSlidesCount === 1,
+            contentHash,
           },
         });
       }
 
-      await prisma.igPost.update({
+      if (savedSlidesCount === 0) {
+        if (!existedBefore) {
+          await this.db.igPost.delete({ where: { id: post.id } });
+        } else {
+          await this.db.igPost.update({
+            where: { id: post.id },
+            data: {
+              fetchStatus: "FAILED_DOWNLOAD",
+              errorMessage:
+                "Semua media dilewati karena duplikat pada tanggal yang sama.",
+            },
+          });
+        }
+        return "skipped";
+      }
+
+      await this.db.igPost.update({
         where: { id: post.id },
         data: {
           fetchStatus: "DOWNLOADED",
@@ -229,18 +405,18 @@ export class IgSyncService {
       });
 
       await this.ensurePublishJobForPost(post.id, fetched.captionRaw);
-      return true;
+      return "downloaded";
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : "Gagal mengunduh media JPG.";
-      await prisma.igPost.update({
+      await this.db.igPost.update({
         where: { id: post.id },
         data: {
           fetchStatus: "FAILED_DOWNLOAD",
           errorMessage,
         },
       });
-      return false;
+      return "failed";
     }
   }
 
@@ -248,32 +424,52 @@ export class IgSyncService {
     ok: boolean;
     message: string;
   }> {
-    const post = await prisma.igPost.findUnique({
+    const post = await this.db.igPost.findUnique({
       where: { id: igPostDbId },
+      include: { mediaFiles: true },
     });
 
     if (!post) {
       return { ok: false, message: "Post Instagram tidak ditemukan." };
     }
 
-    const username = await getSetting(
+    const username = await this.settings.getSetting(
       "ig_target_username",
       process.env.DEFAULT_IG_USERNAME || "bps_sitaro"
     );
-    const videoHandling = await getSetting("ig_video_handling", "THUMBNAIL_ONLY");
+    const videoHandling = await this.settings.getSetting(
+      "ig_video_handling",
+      "THUMBNAIL_ONLY"
+    );
+    const rawSessionCookie = await this.settings.getSetting(
+      "ig_session_cookie",
+      ""
+    );
+    const sessionCookie = rawSessionCookie.trim() || undefined;
 
-    const posts = await this.adapter.fetchRecentPosts({
+    const year = post.publishedAt.getUTCFullYear();
+    const monthNum = String(post.publishedAt.getUTCMonth() + 1).padStart(2, "0");
+    const month = `${year}-${monthNum}`;
+
+    const fetchOptions: IgFetchOptions & {
+      month?: string;
+      sessionCookie?: string;
+    } = {
       username,
       limit: 20,
       includeVideoThumbnail: videoHandling !== "SKIP_VIDEO",
-    });
+      month,
+      ...(sessionCookie ? { sessionCookie } : {}),
+    };
+
+    const posts = await this.adapter.fetchRecentPosts(fetchOptions);
 
     const match = posts.find(
       (p) => p.igPostId === post.igPostId || p.shortcode === post.shortcode
     );
 
     if (!match) {
-      await prisma.igPost.update({
+      await this.db.igPost.update({
         where: { id: post.id },
         data: {
           fetchStatus: "FAILED_DOWNLOAD",
@@ -286,9 +482,17 @@ export class IgSyncService {
       };
     }
 
-    const success = await this.processSinglePost(match);
+    if (post.mediaFiles.length > 0) {
+      await removeStorageFiles(post.mediaFiles.map((mf) => mf.filePath));
+    }
 
-    await prisma.activityLog.create({
+    const outcome = await this.processPostWithDedup(match, {
+      force: true,
+      existedBefore: true,
+    });
+    const success = outcome === "downloaded";
+
+    await this.db.activityLog.create({
       data: {
         stage: "STAGE_1",
         action: "RETRY_DOWNLOAD",
@@ -307,18 +511,89 @@ export class IgSyncService {
     };
   }
 
+  async deletePost(
+    igPostDbId: string,
+    options?: { force?: boolean }
+  ): Promise<DeleteIgPostResult> {
+    const post = await this.db.igPost.findUnique({
+      where: { id: igPostDbId },
+      include: { mediaFiles: true },
+    });
+
+    if (!post) {
+      return {
+        ok: false,
+        statusCode: 404,
+        message: "Post Instagram tidak ditemukan.",
+        deletedFilesCount: 0,
+      };
+    }
+
+    const publishJob = await this.db.bpsPublishJob.findUnique({
+      where: { igPostId: post.id },
+    });
+
+    if (
+      publishJob &&
+      publishJob.uploadStatus === "PUBLISHED" &&
+      !options?.force
+    ) {
+      return {
+        ok: false,
+        statusCode: 409,
+        message:
+          "Post sudah dipublikasikan ke Web BPS. Gunakan force=true untuk menghapus.",
+        deletedFilesCount: 0,
+      };
+    }
+
+    const deletedFilesCount = await removeStorageFiles(
+      post.mediaFiles.map((mf) => mf.filePath)
+    );
+
+    await this.db.igPost.delete({ where: { id: post.id } });
+
+    await this.db.activityLog.create({
+      data: {
+        stage: "STAGE_1",
+        action: "DELETE_IG_POST",
+        status: "SUCCESS",
+        message: `Menghapus post IG ${post.shortcode} (${deletedFilesCount} file fisik dihapus).`,
+        metadataJson: JSON.stringify({
+          igPostId: post.igPostId,
+          shortcode: post.shortcode,
+          deletedFilesCount,
+          force: Boolean(options?.force),
+        }),
+      },
+    });
+
+    return {
+      ok: true,
+      statusCode: 200,
+      message: `Post ${post.shortcode} berhasil dihapus.`,
+      deletedFilesCount,
+    };
+  }
+
   private async ensurePublishJobForPost(
     igPostDbId: string,
     captionRaw: string
   ): Promise<void> {
-    const existingJob = await prisma.bpsPublishJob.findUnique({
+    const existingJob = await this.db.bpsPublishJob.findUnique({
       where: { igPostId: igPostDbId },
     });
     if (existingJob) return;
 
-    const publishMode = await getSetting("publish_mode", "SEMI_AUTO");
-    const defaultCategory = await getSetting("bps_default_category", "Berita");
-    const autoCleanHashtags = await getSettingBoolean(
+    const publishMode = await this.settings.getSetting(
+      "publish_mode",
+      "SEMI_AUTO"
+    );
+    const defaultCategory = await this.settings.getSetting(
+      "bps_default_category",
+      "Berita"
+    );
+    const autoCleanHashtags = await this.settings.getSettingBoolean(
       "auto_clean_hashtags",
       true
     );
@@ -327,7 +602,7 @@ export class IgSyncService {
       cleanHashtags: autoCleanHashtags,
     });
 
-    await prisma.bpsPublishJob.create({
+    await this.db.bpsPublishJob.create({
       data: {
         igPostId: igPostDbId,
         editedTitle: parsed.title,

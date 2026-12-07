@@ -9,6 +9,7 @@ import {
   Layers,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { CarouselPreviewModal } from "@/components/instagram/CarouselPreviewModal";
 import { AppShell } from "@/components/layout/AppShell";
@@ -26,6 +27,13 @@ import {
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "ALL" | "DOWNLOADED" | "DOWNLOADING" | "FAILED_DOWNLOAD";
+type SyncMode = "recent" | "month";
+
+type IgPostWithPublishJob = IgPostItem & {
+  publishJob?: {
+    uploadStatus?: string;
+  } | null;
+};
 
 const STATUS_FILTER_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: "ALL", label: "Semua" },
@@ -40,7 +48,7 @@ interface NoticeState {
 }
 
 interface PostsPayload {
-  posts: IgPostItem[];
+  posts: IgPostWithPublishJob[];
   syncRunning: boolean;
 }
 
@@ -56,14 +64,23 @@ interface SyncSummaryPayload {
 
 export default function InstagramPage() {
   const router = useRouter();
-  const [posts, setPosts] = useState<IgPostItem[]>([]);
+  const [posts, setPosts] = useState<IgPostWithPublishJob[]>([]);
   const [syncRunning, setSyncRunning] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [syncMode, setSyncMode] = useState<SyncMode>("recent");
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    new Date().toISOString().slice(0, 7)
+  );
+  const [forceResync, setForceResync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncSummary, setSyncSummary] = useState<SyncSummaryPayload | null>(
+    null
+  );
   const [retryingPostId, setRetryingPostId] = useState<string | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
     {}
@@ -194,12 +211,30 @@ export default function InstagramPage() {
 
   async function handleSyncNow() {
     if (isSyncing) return;
+
+    if (syncMode === "month" && !/^\d{4}-\d{2}$/.test(selectedMonth)) {
+      setNotice({
+        tone: "error",
+        message: "Pilih bulan yang valid (YYYY-MM) sebelum sinkronisasi per bulan.",
+      });
+      return;
+    }
+
     setIsSyncing(true);
     setNotice(null);
+    setSyncSummary(null);
 
     try {
       const response = await fetch("/api/instagram/sync", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          mode: syncMode,
+          month: syncMode === "month" ? selectedMonth : undefined,
+          force: forceResync,
+        }),
       });
 
       if (response.status === 401) {
@@ -222,6 +257,7 @@ export default function InstagramPage() {
         return;
       }
 
+      setSyncSummary(payload.data);
       setNotice({
         tone: payload.data.failedCount > 0 ? "info" : "success",
         message: payload.data.message,
@@ -235,6 +271,87 @@ export default function InstagramPage() {
       });
     } finally {
       setIsSyncing(false);
+    }
+  }
+
+  async function handleDeletePost(postId: string, isPublished = false) {
+    if (deletingPostId) return;
+
+    const confirmMessage = isPublished
+      ? "Postingan ini sudah dipublikasikan ke Web BPS. Menghapusnya akan menghapus file .jpg lokal, data postingan, dan riwayat antrean terkait. Lanjutkan hapus?"
+      : "Hapus postingan ini beserta seluruh file .jpg lokal di penyimpanan?";
+
+    if (!window.confirm(confirmMessage)) {
+      return;
+    }
+
+    setDeletingPostId(postId);
+    setNotice(null);
+
+    try {
+      const executeDelete = async (force: boolean) => {
+        const query = force ? "?force=true" : "";
+        return fetch(`/api/instagram/posts/${postId}${query}`, {
+          method: "DELETE",
+        });
+      };
+
+      let response = await executeDelete(isPublished);
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      if (response.status === 409 && !isPublished) {
+        const forceConfirmed = window.confirm(
+          "Postingan ini sudah berstatus PUBLISHED di Web BPS. Tetap paksa hapus postingan dan file lokalnya?"
+        );
+        if (!forceConfirmed) {
+          return;
+        }
+        response = await executeDelete(true);
+        if (response.status === 401) {
+          router.replace("/login");
+          return;
+        }
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ ok?: boolean; message?: string }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal menghapus postingan Instagram.",
+        });
+        return;
+      }
+
+      if (selectedPostId === postId) {
+        setSelectedPostId(null);
+      }
+
+      setPosts((prev) => prev.filter((item) => item.id !== postId));
+      setNotice({
+        tone: "success",
+        message:
+          payload.data?.message ??
+          "Postingan dan file lokal berhasil dihapus.",
+      });
+
+      await fetchPosts();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat menghapus postingan.",
+      });
+    } finally {
+      setDeletingPostId(null);
     }
   }
 
@@ -301,6 +418,52 @@ export default function InstagramPage() {
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+                role="tablist"
+                aria-label="Mode sinkronisasi Instagram"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={syncMode === "recent"}
+                  onClick={() => setSyncMode("recent")}
+                  disabled={isSyncing}
+                  className={
+                    syncMode === "recent"
+                      ? "inline-flex items-center rounded-md bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                      : "inline-flex items-center rounded-md px-3 py-1.5 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                  }
+                >
+                  Terbaru
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={syncMode === "month"}
+                  onClick={() => setSyncMode("month")}
+                  disabled={isSyncing}
+                  className={
+                    syncMode === "month"
+                      ? "inline-flex items-center rounded-md bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                      : "inline-flex items-center rounded-md px-3 py-1.5 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                  }
+                >
+                  Per Bulan
+                </button>
+              </div>
+
+              {syncMode === "month" && (
+                <input
+                  type="month"
+                  value={selectedMonth}
+                  onChange={(event) => setSelectedMonth(event.target.value)}
+                  disabled={isSyncing}
+                  aria-label="Pilih bulan sinkronisasi"
+                  className="h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                />
+              )}
+
               <Button
                 type="button"
                 onClick={() => void handleSyncNow()}
@@ -316,6 +479,17 @@ export default function InstagramPage() {
                   {isSyncing ? "Menyinkronkan..." : "Sync IG sekarang"}
                 </span>
               </Button>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-xs text-text-secondary select-none hover:text-foreground">
+                <input
+                  type="checkbox"
+                  checked={forceResync}
+                  onChange={(event) => setForceResync(event.target.checked)}
+                  disabled={isSyncing}
+                  className="h-3.5 w-3.5 rounded border-input accent-[#005B96]"
+                />
+                <span>Unduh ulang meski sudah ada</span>
+              </label>
 
               <div
                 className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
@@ -368,7 +542,7 @@ export default function InstagramPage() {
             <div
               role={notice.tone === "error" ? "alert" : "status"}
               className={cn(
-                "mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                "mt-3 flex flex-col gap-2 rounded-lg border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between",
                 notice.tone === "error" &&
                   "border-status-danger-border bg-status-danger-bg text-status-danger",
                 notice.tone === "success" &&
@@ -377,14 +551,25 @@ export default function InstagramPage() {
                   "border-status-info-border bg-status-info-bg text-status-info"
               )}
             >
-              {notice.tone === "error" && (
-                <AlertCircle
-                  className="h-4 w-4 shrink-0"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
+              <div className="flex items-center gap-2">
+                {notice.tone === "error" && (
+                  <AlertCircle
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{notice.message}</span>
+              </div>
+
+              {syncSummary && notice.tone !== "error" && (
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium tabular-nums">
+                  <span>Ditemukan: {syncSummary.discoveredCount}</span>
+                  <span>Diunduh: {syncSummary.downloadedCount}</span>
+                  <span>Dilewati: {syncSummary.skippedCount}</span>
+                  <span>Gagal: {syncSummary.failedCount}</span>
+                </div>
               )}
-              <span>{notice.message}</span>
             </div>
           )}
         </section>
@@ -436,77 +621,110 @@ export default function InstagramPage() {
                 const isImageFailed = primaryFile
                   ? Boolean(failedMediaIds[primaryFile.id])
                   : false;
+                const isPublished =
+                  post.publishJob?.uploadStatus === "PUBLISHED";
+                const isDeleting = deletingPostId === post.id;
 
                 return (
-                  <button
+                  <div
                     key={post.id}
-                    type="button"
-                    onClick={() => setSelectedPostId(post.id)}
-                    className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors duration-150 hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors duration-150 hover:border-primary/40"
                   >
-                    <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-border bg-muted/40">
-                      {primaryFile && !isImageFailed ? (
-                        <Image
-                          src={getMediaPreviewUrl(primaryFile.id)}
-                          alt={post.shortcode}
-                          width={800}
-                          height={1000}
-                          unoptimized
-                          onError={() =>
-                            setFailedMediaIds((prev) => ({
-                              ...prev,
-                              [primaryFile.id]: true,
-                            }))
-                          }
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
-                          <ImageIcon
-                            className="h-5 w-5"
-                            strokeWidth={1.5}
-                            aria-hidden="true"
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPostId(post.id)}
+                      className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-border bg-muted/40">
+                        {primaryFile && !isImageFailed ? (
+                          <Image
+                            src={getMediaPreviewUrl(primaryFile.id)}
+                            alt={post.shortcode}
+                            width={800}
+                            height={1000}
+                            unoptimized
+                            onError={() =>
+                              setFailedMediaIds((prev) => ({
+                                ...prev,
+                                [primaryFile.id]: true,
+                              }))
+                            }
+                            className="h-full w-full object-cover"
                           />
-                          <span>Pratinjau tidak tersedia</span>
-                        </div>
-                      )}
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                            <ImageIcon
+                              className="h-5 w-5"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                            <span>Pratinjau tidak tersedia</span>
+                          </div>
+                        )}
 
-                      {post.mediaCount > 1 && (
-                        <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground tabular-nums">
-                          <Layers
-                            className="h-3.5 w-3.5 text-text-secondary"
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                          <span>{post.mediaCount} slide</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <PipelineStatusBadge status={post.fetchStatus} />
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            {formatIndoDate(post.publishedAt)}
+                        {post.mediaCount > 1 && (
+                          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground tabular-nums">
+                            <Layers
+                              className="h-3.5 w-3.5 text-text-secondary"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                            <span>{post.mediaCount} slide</span>
                           </span>
-                        </div>
-
-                        <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
-                          {post.captionRaw}
-                        </p>
+                        )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-                        <span className="truncate font-mono">
-                          {primaryFile?.fileName ?? `${post.shortcode}.jpg`}
-                        </span>
-                        <span className="shrink-0 font-mono text-[11px]">
+                      <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <PipelineStatusBadge status={post.fetchStatus} />
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              {formatIndoDate(post.publishedAt)}
+                            </span>
+                          </div>
+
+                          <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+                            {post.captionRaw}
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                      <span className="truncate font-mono">
+                        {primaryFile?.fileName ?? `${post.shortcode}.jpg`}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-[11px]">
                           {post.shortcode}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDeletePost(post.id, isPublished)
+                          }
+                          disabled={isDeleting || deletingPostId !== null}
+                          aria-label={`Hapus postingan ${post.shortcode}`}
+                          title="Hapus post & file lokal"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors duration-150 hover:border-status-danger-border hover:bg-status-danger-bg hover:text-status-danger disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          {isDeleting ? (
+                            <RefreshCw
+                              className="h-3.5 w-3.5 animate-spin"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Trash2
+                              className="h-3.5 w-3.5"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
                       </div>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>

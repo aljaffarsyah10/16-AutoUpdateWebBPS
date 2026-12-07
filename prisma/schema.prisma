@@ -76,16 +76,17 @@ model IgPost {
 }
 
 model IgMediaFile {
-  id        String   @id @default(cuid())
-  igPostId  String
-  slideIndex Int     @default(1)
-  fileName  String
-  filePath  String
-  fileSize  Int
-  width     Int
-  height    Int
-  isPrimary Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  igPostId    String
+  slideIndex  Int      @default(1)
+  fileName    String
+  filePath    String
+  fileSize    Int
+  width       Int
+  height      Int
+  isPrimary   Boolean  @default(false)
+  contentHash String?
+  createdAt   DateTime @default(now())
 
   igPost IgPost @relation(fields: [igPostId], references: [id], onDelete: Cascade)
 

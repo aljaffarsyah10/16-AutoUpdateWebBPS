@@ -1,10 +1,116 @@
-import { chromium } from "playwright";
+import { chromium, type BrowserContext } from "playwright";
 import {
   IgFetchedPostSchema,
   type IgFetchedPost,
   type IgFetchOptions,
   type IIgFetcherAdapter,
 } from "@/lib/adapters/types";
+
+type PlaywrightCookie = Parameters<BrowserContext["addCookies"]>[0][number];
+
+const MAX_MONTH_SCROLL_ITERATIONS = 25;
+const SCROLL_WAIT_MS = 2000;
+const MAX_STAGNANT_SCROLLS = 2;
+
+function parseMonthRange(month: string): { start: Date; end: Date } {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month.trim());
+  if (!match) {
+    throw new Error(`Invalid month format "${month}". Expected YYYY-MM.`);
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999));
+  return { start, end };
+}
+
+function normalizeSameSite(
+  value: unknown
+): "Strict" | "Lax" | "None" | undefined {
+  if (typeof value !== "string") return undefined;
+  const lower = value.toLowerCase();
+  if (lower === "strict") return "Strict";
+  if (lower === "lax") return "Lax";
+  if (lower === "none" || lower === "no_restriction") return "None";
+  return undefined;
+}
+
+function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
+  const trimmed = rawCookie.trim();
+  if (!trimmed) return [];
+
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed)) {
+        const cookies: PlaywrightCookie[] = [];
+        for (const item of parsed) {
+          if (!item || typeof item !== "object") continue;
+          const record = item as Record<string, unknown>;
+          const name = typeof record.name === "string" ? record.name.trim() : "";
+          const value = typeof record.value === "string" ? record.value : "";
+          if (!name) continue;
+
+          const cookie: PlaywrightCookie = {
+            name,
+            value,
+            domain:
+              typeof record.domain === "string" && record.domain.trim()
+                ? record.domain.trim()
+                : ".instagram.com",
+            path:
+              typeof record.path === "string" && record.path.trim()
+                ? record.path.trim()
+                : "/",
+          };
+
+          const rawExpires =
+            typeof record.expires === "number"
+              ? record.expires
+              : typeof record.expirationDate === "number"
+                ? record.expirationDate
+                : undefined;
+          if (rawExpires !== undefined && Number.isFinite(rawExpires)) {
+            cookie.expires = rawExpires;
+          }
+          if (typeof record.httpOnly === "boolean") {
+            cookie.httpOnly = record.httpOnly;
+          }
+          if (typeof record.secure === "boolean") {
+            cookie.secure = record.secure;
+          }
+          const sameSite = normalizeSameSite(record.sameSite);
+          if (sameSite) {
+            cookie.sameSite = sameSite;
+          }
+
+          cookies.push(cookie);
+        }
+        return cookies;
+      }
+    } catch {
+      // Fall through to standard Cookie header string parsing
+    }
+  }
+
+  const cookies: PlaywrightCookie[] = [];
+  for (const part of trimmed.split(";")) {
+    const segment = part.trim();
+    if (!segment) continue;
+    const eqIdx = segment.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = segment.slice(0, eqIdx).trim();
+    const value = segment.slice(eqIdx + 1).trim();
+    if (!name) continue;
+    cookies.push({
+      name,
+      value,
+      domain: ".instagram.com",
+      path: "/",
+    });
+  }
+  return cookies;
+}
 
 interface IgTimelineEdgeNode {
   id?: string;
@@ -96,7 +202,10 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
   async fetchRecentPosts(options: IgFetchOptions): Promise<IgFetchedPost[]> {
     const username = options.username.replace(/^@/, "").trim();
-    const limit = Math.max(1, Math.min(options.limit, 30));
+    const monthRange = options.month ? parseMonthRange(options.month) : null;
+    const limit = monthRange
+      ? Number.POSITIVE_INFINITY
+      : Math.max(1, Math.min(options.limit, 30));
 
     const browser = await chromium.launch({ headless: true });
     try {
@@ -106,6 +215,13 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         viewport: { width: 1280, height: 900 },
         locale: "id-ID",
       });
+
+      if (options.sessionCookie && options.sessionCookie.trim()) {
+        const cookies = parseSessionCookies(options.sessionCookie);
+        if (cookies.length > 0) {
+          await context.addCookies(cookies);
+        }
+      }
 
       const page = await context.newPage();
       const interceptedPosts: IgFetchedPost[] = [];
@@ -144,13 +260,65 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         timeout: 45000,
       });
 
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(SCROLL_WAIT_MS);
 
       if (interceptedPosts.length > 0) {
+        if (monthRange) {
+          const hasOlderThanMonthStart = () =>
+            interceptedPosts.some((p) => p.publishedAt < monthRange.start);
+
+          let stagnantScrolls = 0;
+          for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
+            if (hasOlderThanMonthStart()) break;
+            const prevCount = interceptedPosts.length;
+            await page.evaluate(() => {
+              window.scrollTo(0, document.body.scrollHeight);
+            });
+            await page.waitForTimeout(SCROLL_WAIT_MS);
+            if (hasOlderThanMonthStart()) break;
+
+            if (interceptedPosts.length === prevCount) {
+              stagnantScrolls += 1;
+              if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
+            } else {
+              stagnantScrolls = 0;
+            }
+          }
+
+          return interceptedPosts.filter(
+            (p) =>
+              p.publishedAt >= monthRange.start &&
+              p.publishedAt <= monthRange.end
+          );
+        }
+
         return interceptedPosts.slice(0, limit);
       }
 
       // Fallback DOM scraping for public profile post links
+      if (monthRange) {
+        let prevLinkCount = 0;
+        let stagnantScrolls = 0;
+        for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
+          const currentLinkCount = await page.$$eval(
+            'a[href*="/p/"]',
+            (anchors) => anchors.length
+          );
+          if (i > 0 && currentLinkCount === prevLinkCount) {
+            stagnantScrolls += 1;
+            if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
+          } else {
+            stagnantScrolls = 0;
+          }
+          prevLinkCount = currentLinkCount;
+
+          await page.evaluate(() => {
+            window.scrollTo(0, document.body.scrollHeight);
+          });
+          await page.waitForTimeout(SCROLL_WAIT_MS);
+        }
+      }
+
       const postLinks = await page.$$eval('a[href*="/p/"]', (anchors) => {
         const seen = new Set<string>();
         const results: Array<{ href: string; shortcode: string }> = [];
@@ -168,8 +336,9 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         return results;
       });
 
+      const targetLinks = monthRange ? postLinks : postLinks.slice(0, limit);
       const fallbackPosts: IgFetchedPost[] = [];
-      for (const item of postLinks.slice(0, limit)) {
+      for (const item of targetLinks) {
         try {
           await page.goto(item.href, {
             waitUntil: "domcontentloaded",
@@ -222,6 +391,14 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           });
 
           if (parsed.success) {
+            if (monthRange) {
+              if (parsed.data.publishedAt < monthRange.start) {
+                break;
+              }
+              if (parsed.data.publishedAt > monthRange.end) {
+                continue;
+              }
+            }
             fallbackPosts.push(parsed.data);
           }
         } catch {

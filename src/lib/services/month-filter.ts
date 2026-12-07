@@ -1,0 +1,68 @@
+import { z } from "zod";
+
+const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export interface MonthRange {
+  month: string;
+  start: Date;
+  end: Date;
+}
+
+export function parseMonthRange(month: string): MonthRange {
+  const trimmed = month.trim();
+  if (!MONTH_REGEX.test(trimmed)) {
+    throw new Error(`Format bulan tidak valid: "${month}". Gunakan YYYY-MM.`);
+  }
+
+  const [yearStr, monthStr] = trimmed.split("-");
+  const year = Number(yearStr);
+  const monthIndex = Number(monthStr) - 1;
+
+  const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999));
+
+  return {
+    month: trimmed,
+    start,
+    end,
+  };
+}
+
+export function isDateInMonth(date: Date, month: string): boolean {
+  const { start, end } = parseMonthRange(month);
+  const ts = date.getTime();
+  return ts >= start.getTime() && ts <= end.getTime();
+}
+
+export function isDateBeforeMonth(date: Date, month: string): boolean {
+  const { start } = parseMonthRange(month);
+  return date.getTime() < start.getTime();
+}
+
+export function formatUtcDateKey(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}${month}${day}`;
+}
+
+export const IgSyncRequestSchema = z
+  .object({
+    mode: z.enum(["recent", "month"]).optional(),
+    month: z
+      .string()
+      .regex(MONTH_REGEX, "Format bulan harus YYYY-MM.")
+      .optional(),
+    force: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === "month" && !val.month) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["month"],
+        message: "Field month wajib diisi saat mode adalah 'month'.",
+      });
+    }
+  });
+
+export type IgSyncRequest = z.infer<typeof IgSyncRequestSchema>;
