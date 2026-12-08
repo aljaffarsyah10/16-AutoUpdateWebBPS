@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Check,
   Image as ImageIcon,
+  Languages,
   Save,
   Send,
   SkipForward,
@@ -24,6 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  BPS_ARTICLE_CATEGORIES,
   formatFileSizeKb,
   getMediaPreviewUrl,
   type BpsArticleCategory,
@@ -31,24 +33,26 @@ import {
 } from "@/lib/pipeline-types";
 import { cn } from "@/lib/utils";
 
-const CATEGORIES: BpsArticleCategory[] = [
-  "Berita",
-  "Kegiatan",
-  "Infografis",
-  "Pengumuman",
-];
+const CATEGORIES = BPS_ARTICLE_CATEGORIES;
 
 const curatorSchema = z.object({
   editedTitle: z
     .string()
     .trim()
-    .min(5, "Judul berita minimal 5 karakter")
-    .max(200, "Judul berita maksimal 200 karakter"),
-  category: z.enum(["Berita", "Kegiatan", "Infografis", "Pengumuman"]),
+    .min(5, "Judul (Indonesia) minimal 5 karakter")
+    .max(255, "Judul (Indonesia) maksimal 255 karakter"),
+  category: z.enum(["Siaran Pers", "Sensus dan Survey", "Statistik Lain"]),
   editedContent: z
     .string()
     .trim()
-    .min(10, "Isi berita minimal 10 karakter"),
+    .min(10, "Rincian (Indonesia) minimal 10 karakter"),
+  editedTitleEn: z
+    .string()
+    .trim()
+    .max(255, "Judul (English) maksimal 255 karakter"),
+  editedContentEn: z.string().trim(),
+  tags: z.string().trim().max(100, "Tags maksimal 100 karakter"),
+  newsDate: z.string().trim(),
 });
 
 type CuratorFormValues = z.infer<typeof curatorSchema>;
@@ -72,10 +76,17 @@ export interface ArticleCuratorDrawerProps {
 }
 
 function normalizeCategory(category: string): BpsArticleCategory {
-  if (CATEGORIES.includes(category as BpsArticleCategory)) {
+  if ((CATEGORIES as readonly string[]).includes(category)) {
     return category as BpsArticleCategory;
   }
-  return "Berita";
+  return "Statistik Lain";
+}
+
+function toDateInputValue(isoOrDate?: string | null): string {
+  if (!isoOrDate) return "";
+  const parsed = new Date(isoOrDate);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toISOString().slice(0, 10);
 }
 
 /**
@@ -99,24 +110,32 @@ export function ArticleCuratorDrawer({
     message: string;
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTranslating, setIsTranslating] = useState(false);
 
   const {
     register,
     handleSubmit,
     reset,
     getValues,
+    setValue,
     control,
     formState: { errors, isDirty },
   } = useForm<CuratorFormValues>({
     resolver: zodResolver(curatorSchema),
     defaultValues: {
       editedTitle: "",
-      category: "Berita",
+      category: "Statistik Lain",
       editedContent: "",
+      editedTitleEn: "",
+      editedContentEn: "",
+      tags: "",
+      newsDate: "",
     },
   });
 
   const titleValue = useWatch({ control, name: "editedTitle" }) ?? "";
+  const titleEnValue = useWatch({ control, name: "editedTitleEn" }) ?? "";
+  const tagsValue = useWatch({ control, name: "tags" }) ?? "";
 
   useEffect(() => {
     if (!job) return;
@@ -124,6 +143,10 @@ export function ArticleCuratorDrawer({
       editedTitle: job.editedTitle,
       category: normalizeCategory(job.category),
       editedContent: job.editedContent,
+      editedTitleEn: job.editedTitleEn ?? "",
+      editedContentEn: job.editedContentEn ?? "",
+      tags: job.tags ?? "",
+      newsDate: toDateInputValue(job.newsDate ?? job.igPost.publishedAt),
     });
   }, [job, reset]);
 
@@ -172,6 +195,56 @@ export function ArticleCuratorDrawer({
       onOpenChange(false);
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function handleAutoTranslate() {
+    if (!job || isBusy || isTranslating) return;
+    const current = getValues();
+    if (!current.editedTitle.trim() || !current.editedContent.trim()) {
+      setActionError({
+        jobId: job.id,
+        message: "Isi Judul dan Rincian (Indonesia) terlebih dahulu sebelum menerjemahkan.",
+      });
+      return;
+    }
+
+    setActionError(null);
+    setIsTranslating(true);
+    try {
+      const response = await fetch("/api/upload-queue/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: current.editedTitle,
+          content: current.editedContent,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        data?: { titleEn?: string; contentEn?: string };
+        error?: { message?: string };
+      } | null;
+
+      if (!response.ok || !payload?.success || !payload.data?.titleEn || !payload.data?.contentEn) {
+        setActionError({
+          jobId: job.id,
+          message:
+            payload?.error?.message ||
+            "Gagal menerjemahkan konten ke English. Silakan isi manual.",
+        });
+        return;
+      }
+
+      setValue("editedTitleEn", payload.data.titleEn, { shouldDirty: true });
+      setValue("editedContentEn", payload.data.contentEn, { shouldDirty: true });
+    } catch {
+      setActionError({
+        jobId: job.id,
+        message: "Gagal menghubungi layanan terjemahan.",
+      });
+    } finally {
+      setIsTranslating(false);
     }
   }
 
@@ -231,22 +304,22 @@ export function ArticleCuratorDrawer({
               </div>
             )}
 
-            {/* Judul berita */}
+            {/* Judul berita (Indonesia) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="curator-edited-title"
                   className="text-xs font-medium text-foreground"
                 >
-                  Judul berita
+                  Judul (Indonesia)
                 </label>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {titleValue.length} / 200
+                  {titleValue.length} / 255
                 </span>
               </div>
               <Input
                 id="curator-edited-title"
-                maxLength={200}
+                maxLength={255}
                 disabled={isPublished || isBusy}
                 aria-invalid={Boolean(errors.editedTitle)}
                 {...register("editedTitle")}
@@ -258,45 +331,62 @@ export function ArticleCuratorDrawer({
               )}
             </div>
 
-            {/* Kategori */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="curator-category"
-                className="text-xs font-medium text-foreground"
-              >
-                Kategori Web BPS
-              </label>
-              <select
-                id="curator-category"
-                disabled={isPublished || isBusy}
-                aria-invalid={Boolean(errors.category)}
-                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors duration-150 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
-                {...register("category")}
-              >
-                {CATEGORIES.map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </select>
-              {errors.category && (
-                <p className="text-xs text-status-danger">
-                  {errors.category.message}
-                </p>
-              )}
+            {/* Jenis Kegiatan & Tanggal */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="curator-category"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Jenis Kegiatan Web BPS
+                </label>
+                <select
+                  id="curator-category"
+                  disabled={isPublished || isBusy}
+                  aria-invalid={Boolean(errors.category)}
+                  className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors duration-150 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                  {...register("category")}
+                >
+                  {CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+                {errors.category && (
+                  <p className="text-xs text-status-danger">
+                    {errors.category.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="curator-news-date"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Tanggal Berita
+                </label>
+                <Input
+                  id="curator-news-date"
+                  type="date"
+                  disabled={isPublished || isBusy}
+                  {...register("newsDate")}
+                />
+              </div>
             </div>
 
-            {/* Isi berita */}
+            {/* Rincian (Indonesia) */}
             <div className="space-y-1.5">
               <label
                 htmlFor="curator-edited-content"
                 className="text-xs font-medium text-foreground"
               >
-                Isi berita
+                Rincian (Indonesia)
               </label>
               <textarea
                 id="curator-edited-content"
-                rows={7}
+                rows={6}
                 disabled={isPublished || isBusy}
                 aria-invalid={Boolean(errors.editedContent)}
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground outline-none transition-colors duration-150 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
@@ -305,6 +395,122 @@ export function ArticleCuratorDrawer({
               {errors.editedContent && (
                 <p className="text-xs text-status-danger">
                   {errors.editedContent.message}
+                </p>
+              )}
+            </div>
+
+            {/* Bagian English (Required di Web BPS) */}
+            <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  Konten English (Wajib di Web BPS)
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isPublished || isBusy || isTranslating}
+                    onClick={() => void handleAutoTranslate()}
+                    className="h-7 gap-1 px-2 text-xs"
+                  >
+                    <Languages className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span>{isTranslating ? "Menerjemahkan..." : "Auto-Terjemahkan"}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isPublished || isBusy || isTranslating}
+                    onClick={() => {
+                      const current = getValues();
+                      if (!current.editedTitleEn.trim()) {
+                        setValue("editedTitleEn", current.editedTitle, {
+                          shouldDirty: true,
+                        });
+                      }
+                      if (!current.editedContentEn.trim()) {
+                        setValue("editedContentEn", current.editedContent, {
+                          shouldDirty: true,
+                        });
+                      }
+                    }}
+                    className="h-7 px-2 text-xs"
+                  >
+                    Salin ID
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="curator-edited-title-en"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    Judul (English)
+                  </label>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {titleEnValue.length} / 255
+                  </span>
+                </div>
+                <Input
+                  id="curator-edited-title-en"
+                  maxLength={255}
+                  placeholder="Kosongkan untuk fallback otomatis dari Judul Indonesia"
+                  disabled={isPublished || isBusy}
+                  aria-invalid={Boolean(errors.editedTitleEn)}
+                  {...register("editedTitleEn")}
+                />
+                {errors.editedTitleEn && (
+                  <p className="text-xs text-status-danger">
+                    {errors.editedTitleEn.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="curator-edited-content-en"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Rincian (English)
+                </label>
+                <textarea
+                  id="curator-edited-content-en"
+                  rows={4}
+                  placeholder="Kosongkan untuk fallback otomatis dari Rincian Indonesia"
+                  disabled={isPublished || isBusy}
+                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm leading-relaxed text-foreground outline-none transition-colors duration-150 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+                  {...register("editedContentEn")}
+                />
+              </div>
+            </div>
+
+            {/* Tags */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="curator-tags"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Tags (Opsional, pisahkan dengan koma)
+                </label>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {tagsValue.length} / 100
+                </span>
+              </div>
+              <Input
+                id="curator-tags"
+                maxLength={100}
+                placeholder="bps, sitaro, statistik"
+                disabled={isPublished || isBusy}
+                aria-invalid={Boolean(errors.tags)}
+                {...register("tags")}
+              />
+              {errors.tags && (
+                <p className="text-xs text-status-danger">
+                  {errors.tags.message}
                 </p>
               )}
             </div>
@@ -373,6 +579,9 @@ export function ArticleCuratorDrawer({
                           </p>
                           <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                             {formatFileSizeKb(file.fileSize)} · {file.width}×{file.height}
+                            {file.fileSize > 150 * 1024 && (
+                              <span className="ml-1 text-status-warning">(&gt;150KB, dikompres saat upload)</span>
+                            )}
                           </p>
                         </div>
                         {isSelected && (

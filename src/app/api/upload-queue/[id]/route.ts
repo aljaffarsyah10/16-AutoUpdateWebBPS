@@ -4,8 +4,12 @@ import { requireAuth } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api-response";
 
 const UpdateJobSchema = z.object({
-  editedTitle: z.string().min(1).max(200).optional(),
+  editedTitle: z.string().min(1).max(255).optional(),
   editedContent: z.string().min(1).optional(),
+  editedTitleEn: z.string().max(255).optional().nullable(),
+  editedContentEn: z.string().optional().nullable(),
+  tags: z.string().max(100).optional().nullable(),
+  newsDate: z.string().optional().nullable(),
   category: z.string().min(1).max(100).optional(),
   primaryMediaFileId: z.string().min(1).optional(),
 });
@@ -63,6 +67,18 @@ export async function PATCH(
         });
       }
 
+      let parsedNewsDate: Date | null | undefined = undefined;
+      if (parsed.data.newsDate !== undefined) {
+        if (parsed.data.newsDate === null || parsed.data.newsDate === "") {
+          parsedNewsDate = null;
+        } else {
+          const d = new Date(parsed.data.newsDate);
+          if (!Number.isNaN(d.getTime())) {
+            parsedNewsDate = d;
+          }
+        }
+      }
+
       return tx.bpsPublishJob.update({
         where: { id },
         data: {
@@ -72,6 +88,16 @@ export async function PATCH(
           ...(parsed.data.editedContent !== undefined
             ? { editedContent: parsed.data.editedContent.trim() }
             : {}),
+          ...(parsed.data.editedTitleEn !== undefined
+            ? { editedTitleEn: parsed.data.editedTitleEn?.trim() || null }
+            : {}),
+          ...(parsed.data.editedContentEn !== undefined
+            ? { editedContentEn: parsed.data.editedContentEn?.trim() || null }
+            : {}),
+          ...(parsed.data.tags !== undefined
+            ? { tags: parsed.data.tags?.trim() || null }
+            : {}),
+          ...(parsedNewsDate !== undefined ? { newsDate: parsedNewsDate } : {}),
           ...(parsed.data.category !== undefined
             ? { category: parsed.data.category.trim() }
             : {}),

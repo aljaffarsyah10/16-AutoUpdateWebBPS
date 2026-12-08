@@ -210,8 +210,11 @@ export class BpsQueueService {
           jobId: job.id,
           title: job.editedTitle,
           content: job.editedContent,
+          titleEn: job.editedTitleEn || undefined,
+          contentEn: job.editedContentEn || undefined,
+          tags: job.tags || undefined,
           category: job.category,
-          publishedAt: job.igPost.publishedAt,
+          publishedAt: job.newsDate ?? job.igPost.publishedAt,
           primaryImagePath,
           additionalImagePaths,
         });

@@ -1,0 +1,119 @@
+# Todo Tahap 2 — Auto-Upload Konten ke Web BPS (`web-be.apps.bps.go.id/berita/create`)
+
+Dokumen ini berisi daftar pekerjaan untuk **Tahap 2**: mengambil gambar `.jpg` hasil download Tahap 1 beserta hasil kurasi/caption, lalu mengirim dan mengunggahnya ke portal admin Web BPS pada halaman:
+`https://web-be.apps.bps.go.id/berita/create`
+
+Referensi struktur DOM halaman target diambil dari [`note.md`](note.md).
+
+---
+
+## Ringkasan Pemetaan Form Web BPS (`note.md`) vs Kondisi Kode Saat Ini
+
+| Field / Elemen di `web-be.apps.bps.go.id/berita/create` | Selector / Aturan di `note.md` | Kondisi Saat Ini di Aplikasi |
+|---|---|---|
+| **Jenis Kegiatan** (`required`) | `select#jenis_kegiatan[name="jenis_kegiatan"]` — Opsi: `"Siaran Pers"`, `"Sensus dan Survey"`, `"Statistik Lain"` | `BpsPublishJob.category` masih default `"Berita"` (belum cocok dengan 3 opsi Web BPS) |
+| **Tanggal** (`required`) | `input#date[name="date"]` (`bootstrap-datepicker`) | Belum diisi di `PlaywrightBpsUploadAdapter` |
+| **Foto** (`required`) | `input#foto[name="foto"]` (`accept=".jpg,.jpeg,.gif,.png"`, **max-size: 150KB**, single file) | `image-processor.ts` sudah target `<= 149 KB`, tapi belum ada guard ukuran file tepat sebelum upload |
+| **Judul (Indonesia)** (`required`) | `input#judul_ind_get[name="judul_ind_get"]` (max 255 karakter, counter `#judul_counter_ind`) | `editedTitle` ada, tapi selector masih `input[name="title"]` |
+| **Rincian (Indonesia)** (`required`) | Editor **Quill.js** `#rincian_ind` + hidden input `#rincian_ind_get[name="rincian_ind_get"]` | `editedContent` ada, tapi selector masih `textarea[name="content"]` (tidak kompatibel dengan Quill) |
+| **Judul (English)** (`required`) | Tab `#nav-eng-tab` → `input#judul_eng_get[name="judul_eng_get"]` (max 255 karakter) | Belum ada field English di DB, payload, maupun UI `/upload-queue` |
+| **Rincian (English)** (`required`) | Tab `#nav-eng-tab` → Editor **Quill.js** `#rincian_eng` + hidden input `#rincian_eng_get[name="rincian_eng_get"]` | Belum ada field English di DB, payload, maupun UI `/upload-queue` |
+| **Tags** (Opsional) | `input#tags[name="tags"]` (max 100 karakter, dipisah koma `,`) | Hashtag sudah diekstrak `caption-parser.ts`, belum dipetakan ke `tags` |
+| **Tombol Submit** | `button#simpan` (`type="button"`, bukan `type="submit"`, ditangani `berita-create.js` + SweetAlert2) | Selector masih `button[type="submit"]` |
+| **CSRF & Session** | `input[name="csrf_test_name"]`, `#app-config`, `idle-timer` 900s, login/SSO BPS | Belum menyimpan `storageState`/cookies sehingga berisiko login ulang tiap job atau gagal SSO |
+
+---
+
+## 1. Persiapan Data, Schema & Parser Konten
+
+- [x] **Perbarui skema database (`prisma/schema.prisma`) pada model `BpsPublishJob`**
+  - Tambahkan field untuk kebutuhan form Web BPS:
+    - `editedTitleEn String?` (Judul English)
+    - `editedContentEn String?` (Rincian English)
+    - `tags String?` (Maks. 100 karakter, dipisah koma)
+    - `newsDate DateTime?` (Tanggal berita untuk field `#date`, default dari `IgPost.publishedAt`)
+  - Sesuaikan default `category` dari `"Berita"` menjadi salah satu nilai valid Web BPS (misal `"Statistik Lain"` atau `"Siaran Pers"`), dan sinkronkan dengan database (`prisma db push` & `prisma generate`).
+
+- [x] **Perbarui kontrak payload (`src/lib/adapters/types.ts`)**
+  - Perbarui `BpsUploadPayloadSchema`:
+    - `title` max 255 karakter (sesuai `#judul_counter_ind`).
+    - Tambahkan `titleEn` (`min(1).max(255)`), `contentEn` (`min(1)`), `tags` (`max(100).optional()`), dan `category` enum/validasi (`"Siaran Pers" | "Sensus dan Survey" | "Statistik Lain"`).
+    - Pastikan `publishedAt` / `newsDate` tersedia untuk mengisi `#date`.
+
+- [x] **Perbarui `caption-parser.ts` untuk ekstraksi `tags` & format siap Quill**
+  - Konversi `hashtags` hasil ekstraksi menjadi string `tags` dipisah koma tanpa `#` (contoh: `bps, sitaro, statistik`) dengan batas maksimal 100 karakter.
+  - Sediakan helper pembersihan paragraf agar rapi saat dimasukkan ke editor Quill (`#rincian_ind` & `#rincian_eng`).
+
+- [x] **Tambahkan layanan auto-translate / draf English (`ID → EN`)**
+  - Karena tab English (`#judul_eng_get` & `#rincian_eng_get`) berstatus `required` di Web BPS, buat mekanisme pengisian otomatis draf bahasa Inggris (misalnya lewat LLM/Translation API yang dikonfigurasi di `.env`/Settings, atau fallback yang bisa diedit manual di kurasi sebelum upload).
+
+---
+
+## 2. Pembaruan UI Kurasi & Antrean (`/upload-queue` & `/api/upload-queue`)
+
+- [x] **Sesuaikan form kurasi di `src/app/upload-queue/page.tsx` & `src/components/upload-queue/ArticleCuratorDrawer.tsx`**
+  - Ubah dropdown **Jenis Kegiatan** menjadi 3 opsi resmi Web BPS: `Siaran Pers`, `Sensus dan Survey`, `Statistik Lain`.
+  - Tambahkan input **Tanggal Berita** (`#date`), **Tags** (dengan counter `0 / 100`), serta tab/section **Indonesia** & **English** (Judul + Rincian, beserta counter `0 / 255` untuk judul).
+  - Tambahkan tombol **"Auto-Terjemahkan ke English"** (opsional jika sudah ada API translate) agar operator bisa memeriksa sebelum klik Approve.
+  - Tampilkan preview foto `.jpg` beserta informasi ukuran file (peringatan jika > 150 KB) dan pilihan slide utama jika postingan IG berupa `CAROUSEL` (karena form Web BPS hanya menerima 1 file pada `input#foto`).
+
+- [x] **Perbarui API `GET/PATCH /api/upload-queue` & `POST /api/upload-queue/[id]`**
+  - Validasi dan simpan `editedTitleEn`, `editedContentEn`, `tags`, `newsDate`, dan `category` ke `BpsPublishJob`.
+  - Pastikan sebelum masuk status `QUEUED_FOR_UPLOAD`, field wajib (`category`, `editedTitle`, `editedContent`, `editedTitleEn`, `editedContentEn`, dan foto `<= 150 KB`) sudah terisi.
+
+---
+
+## 3. Autentikasi, Session Reuse & Akses Web BPS
+
+- [ ] **Inspeksi alur login & session `https://web-be.apps.bps.go.id`**
+  - Pastikan mekanisme login yang dipakai (apakah form login lokal Web BPS atau SSO BPS `sso.bps.go.id`, serta apakah ada CAPTCHA/OTP).
+  - Cek format tanggal yang diharapkan oleh `bootstrap-datepicker` di `berita-create.js` (misalnya `yyyy-mm-dd` atau `dd-mm-yyyy`).
+
+- [x] **Implementasikan penyimpanan & pemakaian ulang `storageState` / Session Cookies**
+  - Simpan `storageState` Playwright (terenkripsi atau di folder aman `storage/sessions/`) setelah login berhasil agar `PlaywrightBpsUploadAdapter` tidak perlu login ulang pada setiap item antrean.
+  - Deteksi jika session kedaluwarsa (terkena `idle-timer` logout atau redirect ke halaman login) lalu lakukan login ulang otomatis atau ubah status ke `NEEDS_MANUAL_ACTION` jika butuh login SSO interaktif/OTP.
+  - Tambahkan tombol/alur **"Simpan Session Web BPS"** (atau `testConnection` yang memverifikasi akses langsung ke `/berita/create`) di halaman `/settings`.
+
+---
+
+## 4. Implementasi Uploader Playwright (`src/lib/adapters/bps-uploader.ts`)
+
+- [x] **Sesuaikan `PlaywrightBpsUploadAdapter.uploadPost()` dengan DOM `note.md`**
+  - Navigasi langsung ke `https://web-be.apps.bps.go.id/berita/create` (atau URL dari setting `bps_admin_url`).
+  - **Validasi pra-upload file foto**: cek ukuran file `.jpg` di disk; jika > 150 KB, kompres ulang otomatis lewat `sharp` sebelum `setInputFiles`.
+  - **Isi field utama**:
+    - Pilih `select#jenis_kegiatan` (`selectOption`).
+    - Isi `input#date` sesuai format datepicker dan trigger event `change` / `changeDate` agar state JS/datepicker sinkron.
+    - Upload file ke `input#foto` menggunakan `setInputFiles(payload.primaryImagePath)`.
+  - **Isi Tab Indonesia (`#nav-indo`)**:
+    - Isi `input#judul_ind_get` (maks 255 karakter).
+    - Isi editor Quill `#rincian_ind` (klik `.ql-editor`, isi konten, dan pastikan hidden input `#rincian_ind_get` ikut terisi/tersinkron).
+  - **Isi Tab English (`#nav-eng`)**:
+    - Klik tab `#nav-eng-tab` dan tunggu `#nav-eng.active` terlihat.
+    - Isi `input#judul_eng_get` (maks 255 karakter).
+    - Isi editor Quill `#rincian_eng` dan pastikan hidden input `#rincian_eng_get` ikut tersinkron.
+  - **Isi Tags**:
+    - Jika ada `tags`, isi `input#tags` (maks 100 karakter, dipisah koma).
+  - **Submit & Verifikasi Hasil**:
+    - Klik `button#simpan` (bukan `button[type="submit"]`).
+    - Tangani respons dari `berita-create.js`: tunggu alert sukses SweetAlert2 (`.swal2-popup`), `#ajax-alert-container`, atau redirect ke `https://web-be.apps.bps.go.id/berita`.
+    - Jika muncul pesan validasi error (`.invalid-feedback` / SweetAlert error / CSRF expired), ambil screenshot error, batalkan status sukses, dan catat pesan error yang akurat.
+    - Jika berhasil, ekstrak URL/ID berita yang baru dibuat (jika tersedia di daftar `/berita` atau respons AJAX) untuk disimpan di `bpsPublishedUrl` / `bpsPostId`.
+
+- [x] **Perbarui `BpsQueueService` (`src/lib/services/bps-queue.service.ts`)**
+  - Teruskan field lengkap (`titleEn`, `contentEn`, `tags`, `publishedAt`/`newsDate`, `category`, `primaryImagePath`) ke `uploadPost()`.
+  - Pastikan error validasi/selector/auth tidak memicu retry sia-sia (langsung `FAILED_UPLOAD` / `NEEDS_MANUAL_ACTION`), sedangkan error jaringan/timeout/5xx tetap memakai auto-retry exponential backoff yang sudah ada.
+
+---
+
+## 5. Pengujian (Test-First & Verifikasi End-to-End)
+
+- [x] **Unit test pemetaan caption → field Web BPS**
+  - Uji parsing `tags` (strip `#`, dipisah koma, batas 100 karakter), batas judul 255 karakter, dan validasi `jenis_kegiatan`.
+
+- [x] **Integration test `PlaywrightBpsUploadAdapter` dengan mock HTML dari `note.md`**
+  - Sajikan HTML `note.md` (ditambah mock script Quill + handler `#simpan`) di server lokal test, lalu jalankan `PlaywrightBpsUploadAdapter.uploadPost()` untuk memastikan seluruh field (termasuk tab English, Quill `#rincian_ind` & `#rincian_eng`, `#date`, `#foto`, `#tags`, dan `#simpan`) terisi dan terkirim dengan benar sebelum menyentuh server BPS asli.
+
+- [ ] **Uji coba End-to-End ke Web BPS (`staging` / draft test)**
+  - Jalankan 1 job dari `/upload-queue` (mode `Semi-Auto`) ke `https://web-be.apps.bps.go.id/berita/create`.
+  - Verifikasi berita + gambar `.jpg` berhasil tersimpan di Web BPS, `BpsPublishJob` berubah menjadi `PUBLISHED`, dan tercatat di `ActivityLog`.

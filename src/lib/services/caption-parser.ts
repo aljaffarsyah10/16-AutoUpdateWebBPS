@@ -2,18 +2,51 @@ export interface ParsedCaption {
   title: string;
   content: string;
   hashtags: string[];
+  tags: string;
 }
 
 export interface ParseCaptionOptions {
   cleanHashtags?: boolean;
   maxTitleLength?: number;
+  maxTagsLength?: number;
 }
 
 const HASHTAG_REGEX = /#[a-zA-Z0-9_\u00C0-\u024F]+/g;
 
 /**
+ * Formats extracted hashtags into a comma-separated tag string (without `#`)
+ * within Web BPS's 100-character limit on `#tags`.
+ */
+export function formatHashtagsToTags(
+  hashtags: string[],
+  maxLength = 100
+): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  let currentLength = 0;
+
+  for (const raw of hashtags) {
+    const clean = raw.replace(/^#+/, "").trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (seen.has(lower)) continue;
+
+    const additionLength = (parts.length > 0 ? 2 : 0) + clean.length;
+    if (currentLength + additionLength > maxLength) {
+      break;
+    }
+
+    seen.add(lower);
+    parts.push(clean);
+    currentLength += additionLength;
+  }
+
+  return parts.join(", ");
+}
+
+/**
  * Parses a raw Instagram caption into a clean article title, body content,
- * and extracted hashtags for Web BPS news publishing.
+ * extracted hashtags, and Web BPS comma-separated tags.
  */
 export function parseCaption(
   captionRaw: string,
@@ -21,9 +54,11 @@ export function parseCaption(
 ): ParsedCaption {
   const cleanHashtags = options.cleanHashtags ?? true;
   const maxTitleLength = options.maxTitleLength ?? 140;
+  const maxTagsLength = options.maxTagsLength ?? 100;
 
   const normalized = captionRaw.replace(/\r\n/g, "\n").trim();
   const hashtags = Array.from(new Set(normalized.match(HASHTAG_REGEX) ?? []));
+  const tags = formatHashtagsToTags(hashtags, maxTagsLength);
 
   let bodyText = normalized;
   if (cleanHashtags) {
@@ -39,6 +74,7 @@ export function parseCaption(
       title: "Berita BPS Kabupaten Kepulauan Sitaro",
       content: normalized || "Publikasi resmi BPS Kabupaten Kepulauan Sitaro.",
       hashtags,
+      tags,
     };
   }
 
@@ -65,5 +101,6 @@ export function parseCaption(
     title,
     content,
     hashtags,
+    tags,
   };
 }

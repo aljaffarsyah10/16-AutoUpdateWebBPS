@@ -50,17 +50,23 @@ export interface IgPostItem {
   mediaFiles: IgMediaFileItem[];
 }
 
-export type BpsArticleCategory =
-  | "Berita"
-  | "Kegiatan"
-  | "Infografis"
-  | "Pengumuman";
+export const BPS_ARTICLE_CATEGORIES = [
+  "Siaran Pers",
+  "Sensus dan Survey",
+  "Statistik Lain",
+] as const;
+
+export type BpsArticleCategory = (typeof BPS_ARTICLE_CATEGORIES)[number];
 
 export interface BpsPublishJobItem {
   id: string;
   igPostId: string;
   editedTitle: string;
   editedContent: string;
+  editedTitleEn?: string | null;
+  editedContentEn?: string | null;
+  tags?: string | null;
+  newsDate?: string | null;
   category: string;
   uploadStatus: BpsUploadStatus;
   retryCount: number;
@@ -74,6 +80,7 @@ export interface BpsPublishJobItem {
     shortcode: string;
     permalink: string;
     captionRaw: string;
+    publishedAt?: string;
     mediaFiles: IgMediaFileItem[];
   };
   approvedBy?: {

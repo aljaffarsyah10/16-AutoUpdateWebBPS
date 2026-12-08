@@ -189,6 +189,10 @@ export default function UploadQueuePage() {
       body: JSON.stringify({
         editedTitle: values.editedTitle,
         editedContent: values.editedContent,
+        editedTitleEn: values.editedTitleEn || null,
+        editedContentEn: values.editedContentEn || null,
+        tags: values.tags || null,
+        newsDate: values.newsDate || null,
         category: values.category,
         ...(values.primaryMediaFileId
           ? { primaryMediaFileId: values.primaryMediaFileId }

@@ -13,7 +13,16 @@ export async function POST(
   const { id } = await context.params;
 
   try {
-    const existing = await prisma.bpsPublishJob.findUnique({ where: { id } });
+    const existing = await prisma.bpsPublishJob.findUnique({
+      where: { id },
+      include: {
+        igPost: {
+          include: {
+            mediaFiles: { select: { id: true } },
+          },
+        },
+      },
+    });
     if (!existing) {
       return apiError("NOT_FOUND", "Job upload tidak ditemukan.", 404);
     }
@@ -22,6 +31,22 @@ export async function POST(
       return apiError(
         "ALREADY_PUBLISHED",
         "Artikel ini sudah berstatus PUBLISHED.",
+        400
+      );
+    }
+
+    if (!existing.editedTitle.trim() || !existing.editedContent.trim()) {
+      return apiError(
+        "VALIDATION_ERROR",
+        "Judul dan Rincian (Indonesia) wajib diisi sebelum masuk antrean upload.",
+        400
+      );
+    }
+
+    if (!existing.igPost.mediaFiles.length) {
+      return apiError(
+        "NO_MEDIA_FILES",
+        "Belum ada file .jpg pada postingan ini untuk diunggah ke Web BPS.",
         400
       );
     }

@@ -98,7 +98,11 @@ model BpsPublishJob {
   igPostId            String          @unique
   editedTitle         String
   editedContent       String
-  category            String          @default("Berita")
+  editedTitleEn       String?
+  editedContentEn     String?
+  tags                String?
+  newsDate            DateTime?
+  category            String          @default("Statistik Lain")
   uploadStatus        BpsUploadStatus @default(READY_FOR_REVIEW)
   retryCount          Int             @default(0)
   bpsPostId           String?

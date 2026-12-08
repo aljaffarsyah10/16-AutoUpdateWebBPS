@@ -25,7 +25,7 @@ interface SettingsFormValues {
   jpg_max_size_kb: number;
   publish_mode: "SEMI_AUTO" | "FULL_AUTO";
   auto_clean_hashtags: boolean;
-  bps_default_category: "Berita" | "Kegiatan" | "Infografis" | "Pengumuman";
+  bps_default_category: "Siaran Pers" | "Sensus dan Survey" | "Statistik Lain";
   bps_upload_adapter: "PLAYWRIGHT" | "API";
   bps_admin_url: string;
   bps_username: string;
@@ -62,7 +62,7 @@ const DEFAULT_FORM: SettingsFormValues = {
   jpg_max_size_kb: 149,
   publish_mode: "SEMI_AUTO",
   auto_clean_hashtags: true,
-  bps_default_category: "Berita",
+  bps_default_category: "Statistik Lain",
   bps_upload_adapter: "PLAYWRIGHT",
   bps_admin_url: "",
   bps_username: "",
@@ -92,6 +92,8 @@ export default function SettingsPage() {
   const [isForbidden, setIsForbidden] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [hasBpsSession, setHasBpsSession] = useState(false);
+  const [isResettingSession, setIsResettingSession] = useState(false);
   const [notice, setNotice] = useState<{
     tone: "success" | "error";
     message: string;
@@ -138,6 +140,18 @@ export default function SettingsPage() {
 
         setForm(payload.data.settings);
         setSecrets(payload.data.secrets);
+
+        const sessionRes = await fetch("/api/settings/bps-session", {
+          cache: "no-store",
+        }).catch(() => null);
+        if (!cancelled && sessionRes?.ok) {
+          const sessionJson = (await sessionRes.json().catch(() => null)) as
+            | ApiResponse<{ hasSession: boolean; updatedAt: string | null }>
+            | null;
+          if (sessionJson?.success) {
+            setHasBpsSession(sessionJson.data.hasSession);
+          }
+        }
       } catch {
         if (!cancelled) {
           setNotice({
@@ -472,24 +486,69 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleTestConnection}
-              disabled={isLoading || isTestingConnection}
-              className="gap-1.5 self-start sm:self-auto"
-            >
-              <PlugZap
-                className="h-4 w-4"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>
-                {isTestingConnection
-                  ? "Menguji koneksi..."
-                  : "Test koneksi Web BPS"}
-              </span>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {hasBpsSession && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={async () => {
+                    setIsResettingSession(true);
+                    try {
+                      const res = await fetch("/api/settings/bps-session", {
+                        method: "DELETE",
+                      });
+                      if (res.ok) {
+                        setHasBpsSession(false);
+                        setConnectionResult({
+                          ok: true,
+                          message:
+                            "Session Web BPS tersimpan telah dihapus. Login ulang akan dilakukan pada upload berikutnya.",
+                        });
+                      }
+                    } finally {
+                      setIsResettingSession(false);
+                    }
+                  }}
+                  disabled={isLoading || isResettingSession}
+                  className="text-xs"
+                >
+                  {isResettingSession ? "Menghapus..." : "Reset Session"}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={async () => {
+                  await handleTestConnection();
+                  const sessionRes = await fetch("/api/settings/bps-session", {
+                    cache: "no-store",
+                  }).catch(() => null);
+                  if (sessionRes?.ok) {
+                    const sessionJson = (await sessionRes
+                      .json()
+                      .catch(() => null)) as
+                      | ApiResponse<{ hasSession: boolean; updatedAt: string | null }>
+                      | null;
+                    if (sessionJson?.success) {
+                      setHasBpsSession(sessionJson.data.hasSession);
+                    }
+                  }
+                }}
+                disabled={isLoading || isTestingConnection}
+                className="gap-1.5"
+              >
+                <PlugZap
+                  className="h-4 w-4"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>
+                  {isTestingConnection
+                    ? "Menguji koneksi..."
+                    : "Test & Simpan Session BPS"}
+                </span>
+              </Button>
+            </div>
           </div>
 
           {connectionResult && (
@@ -570,10 +629,9 @@ export default function SettingsPage() {
                 disabled={isLoading}
                 className={SELECT_CLASS}
               >
-                <option value="Berita">Berita</option>
-                <option value="Kegiatan">Kegiatan</option>
-                <option value="Infografis">Infografis</option>
-                <option value="Pengumuman">Pengumuman</option>
+                <option value="Siaran Pers">Siaran Pers</option>
+                <option value="Sensus dan Survey">Sensus dan Survey</option>
+                <option value="Statistik Lain">Statistik Lain</option>
               </select>
             </div>
 

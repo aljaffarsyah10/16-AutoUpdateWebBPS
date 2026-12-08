@@ -26,10 +26,9 @@ const SettingsUpdateSchema = z.object({
   publish_mode: z.enum(["SEMI_AUTO", "FULL_AUTO"]),
   auto_clean_hashtags: z.boolean(),
   bps_default_category: z.enum([
-    "Berita",
-    "Kegiatan",
-    "Infografis",
-    "Pengumuman",
+    "Siaran Pers",
+    "Sensus dan Survey",
+    "Statistik Lain",
   ]),
   bps_upload_adapter: z.enum(["PLAYWRIGHT", "API"]),
   bps_admin_url: z
@@ -77,7 +76,17 @@ function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
       publish_mode:
         map.get("publish_mode") === "FULL_AUTO" ? "FULL_AUTO" : "SEMI_AUTO",
       auto_clean_hashtags: map.get("auto_clean_hashtags") !== "false",
-      bps_default_category: map.get("bps_default_category") || "Berita",
+      bps_default_category: (() => {
+        const raw = map.get("bps_default_category");
+        if (
+          raw === "Siaran Pers" ||
+          raw === "Sensus dan Survey" ||
+          raw === "Statistik Lain"
+        ) {
+          return raw;
+        }
+        return "Statistik Lain";
+      })(),
       bps_upload_adapter:
         map.get("bps_upload_adapter") === "API" ? "API" : "PLAYWRIGHT",
       bps_admin_url:
