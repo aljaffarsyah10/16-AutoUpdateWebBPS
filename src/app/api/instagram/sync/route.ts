@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const summary = await igSyncService.syncNow({
+    const summary = await igSyncService.startSyncInBackground({
       mode: parsed.data.mode,
       month: parsed.data.month,
       force: parsed.data.force,

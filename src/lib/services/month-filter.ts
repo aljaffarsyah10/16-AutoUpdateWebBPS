@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 export interface MonthRange {
   month: string;
@@ -18,8 +19,13 @@ export function parseMonthRange(month: string): MonthRange {
   const year = Number(yearStr);
   const monthIndex = Number(monthStr) - 1;
 
-  const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
-  const end = new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999));
+  // WITA (Asia/Makassar, UTC+8) month boundaries converted to UTC timestamps
+  const start = new Date(
+    Date.UTC(year, monthIndex, 1, 0, 0, 0, 0) - WITA_OFFSET_MS
+  );
+  const end = new Date(
+    Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999) - WITA_OFFSET_MS
+  );
 
   return {
     month: trimmed,
@@ -43,6 +49,14 @@ export function formatUtcDateKey(date: Date): string {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}${month}${day}`;
+}
+
+export function formatWitaDateKey(date: Date): string {
+  const witaDate = new Date(date.getTime() + WITA_OFFSET_MS);
+  const year = witaDate.getUTCFullYear();
+  const month = String(witaDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(witaDate.getUTCDate()).padStart(2, "0");
   return `${year}${month}${day}`;
 }
 

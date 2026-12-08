@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
@@ -30,6 +30,7 @@ import type { IgFetchStatus } from "@/generated/prisma/enums";
 import {
   formatIndoDate,
   getMediaPreviewUrl,
+  type ActivityLogItem,
   type ApiResponse,
   type IgPostItem,
 } from "@/lib/pipeline-types";
@@ -101,6 +102,7 @@ export default function InstagramPage() {
   const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>(
     {}
   );
+  const prevSyncRunningRef = useRef(false);
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -163,6 +165,64 @@ export default function InstagramPage() {
       ),
     [posts, syncRunning]
   );
+
+  const fetchLatestSyncLog = useCallback(async () => {
+    try {
+      const response = await fetch("/api/logs?stage=STAGE_1&limit=5", {
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response.json().catch(() => null)) as ApiResponse<{
+        logs: ActivityLogItem[];
+      }> | null;
+
+      if (!response.ok || !payload?.success) {
+        return;
+      }
+
+      const latestSyncLog =
+        payload.data.logs.find((log) => log.action === "SYNC_INSTAGRAM") ??
+        payload.data.logs[0];
+
+      if (!latestSyncLog) {
+        setNotice({
+          tone: "success",
+          message: "Sinkronisasi Instagram selesai.",
+        });
+        setSyncSummary(null);
+        return;
+      }
+
+      const tone: NoticeState["tone"] =
+        latestSyncLog.status === "FAILED"
+          ? "error"
+          : latestSyncLog.status === "SUCCESS"
+            ? "success"
+            : "info";
+
+      setNotice({
+        tone,
+        message: latestSyncLog.message,
+      });
+      setSyncSummary(null);
+    } catch {
+      // Abaikan kegagalan memuat log akhir agar daftar postingan tetap tampil
+    }
+  }, [router]);
+
+  useEffect(() => {
+    const wasRunning = prevSyncRunningRef.current;
+    prevSyncRunningRef.current = syncRunning;
+
+    if (wasRunning && !syncRunning) {
+      void fetchLatestSyncLog();
+    }
+  }, [syncRunning, fetchLatestSyncLog]);
 
   useEffect(() => {
     if (!hasActiveDownloads) return;
@@ -428,11 +488,31 @@ export default function InstagramPage() {
         return;
       }
 
-      setSyncSummary(payload.data);
-      setNotice({
-        tone: payload.data.failedCount > 0 ? "info" : "success",
-        message: payload.data.message,
-      });
+      const summary = payload.data;
+      setSyncSummary(summary);
+
+      if (summary.started) {
+        setSyncRunning(true);
+        setNotice({
+          tone: "info",
+          message:
+            summary.message ||
+            "Sinkronisasi Instagram dimulai di latar belakang. Daftar konten akan diperbarui otomatis.",
+        });
+      } else if (summary.alreadyRunning) {
+        setSyncRunning(true);
+        setNotice({
+          tone: "info",
+          message:
+            summary.message ||
+            "Sinkronisasi Instagram sedang berjalan di latar belakang.",
+        });
+      } else {
+        setNotice({
+          tone: summary.failedCount > 0 ? "info" : "success",
+          message: summary.message,
+        });
+      }
 
       await fetchPosts();
     } catch {
@@ -573,8 +653,10 @@ export default function InstagramPage() {
     }
   }
 
+  const isSyncActive = isSyncing || syncRunning;
+
   const pipelineStatus: PipelineHealthStatus =
-    isSyncing || hasActiveDownloads
+    isSyncActive || hasActiveDownloads
       ? "running"
       : statusCounts.FAILED_DOWNLOAD > 0
         ? "error"
@@ -600,7 +682,7 @@ export default function InstagramPage() {
                   role="tab"
                   aria-selected={syncMode === "recent"}
                   onClick={() => setSyncMode("recent")}
-                  disabled={isSyncing}
+                  disabled={isSyncActive}
                   className={
                     syncMode === "recent"
                       ? "inline-flex items-center rounded-md bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
@@ -614,7 +696,7 @@ export default function InstagramPage() {
                   role="tab"
                   aria-selected={syncMode === "month"}
                   onClick={() => setSyncMode("month")}
-                  disabled={isSyncing}
+                  disabled={isSyncActive}
                   className={
                     syncMode === "month"
                       ? "inline-flex items-center rounded-md bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
@@ -630,7 +712,7 @@ export default function InstagramPage() {
                   type="month"
                   value={selectedMonth}
                   onChange={(event) => setSelectedMonth(event.target.value)}
-                  disabled={isSyncing}
+                  disabled={isSyncActive}
                   aria-label="Pilih bulan sinkronisasi"
                   className="h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 />
@@ -639,16 +721,16 @@ export default function InstagramPage() {
               <Button
                 type="button"
                 onClick={() => void handleSyncNow()}
-                disabled={isSyncing}
+                disabled={isSyncActive}
                 className="h-9 gap-2 bg-[#005B96] px-4 text-white hover:bg-[#004a7a]"
               >
                 <RefreshCw
-                  className={isSyncing ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+                  className={isSyncActive ? "h-4 w-4 animate-spin" : "h-4 w-4"}
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
                 <span>
-                  {isSyncing ? "Menyinkronkan..." : "Sync IG sekarang"}
+                  {isSyncActive ? "Menyinkronkan..." : "Sync IG sekarang"}
                 </span>
               </Button>
 
@@ -657,7 +739,7 @@ export default function InstagramPage() {
                   type="checkbox"
                   checked={forceResync}
                   onChange={(event) => setForceResync(event.target.checked)}
-                  disabled={isSyncing}
+                  disabled={isSyncActive}
                   className="h-3.5 w-3.5 rounded border-input accent-[#005B96]"
                 />
                 <span>Unduh ulang meski sudah ada</span>
@@ -792,7 +874,13 @@ export default function InstagramPage() {
                 <span>{notice.message}</span>
               </div>
 
-              {syncSummary && notice.tone !== "error" && (
+              {syncSummary &&
+                notice.tone !== "error" &&
+                !(
+                  (syncSummary.started || syncSummary.alreadyRunning) &&
+                  syncSummary.discoveredCount === 0 &&
+                  syncSummary.downloadedCount === 0
+                ) && (
                 <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium tabular-nums">
                   <span>Ditemukan: {syncSummary.discoveredCount}</span>
                   <span>Diunduh: {syncSummary.downloadedCount}</span>

@@ -9,6 +9,8 @@ import { PlaywrightIgFetcher } from "@/lib/adapters/ig-fetcher";
 import { processImageToJpg } from "@/lib/services/image-processor";
 import { parseCaption } from "@/lib/services/caption-parser";
 import {
+  formatUtcDateKey,
+  formatWitaDateKey,
   isDateInMonth,
   parseMonthRange,
 } from "@/lib/services/month-filter";
@@ -140,19 +142,58 @@ export class IgSyncService {
     }
 
     globalForSync.igSyncRunning = true;
+    return this.executeSync(options);
+  }
+
+  async startSyncInBackground(
+    options?: IgSyncOptions
+  ): Promise<IgSyncSummary> {
+    if (globalForSync.igSyncRunning) {
+      return {
+        started: false,
+        alreadyRunning: true,
+        discoveredCount: 0,
+        downloadedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        message: "Sinkronisasi Instagram sedang berjalan.",
+      };
+    }
+
+    globalForSync.igSyncRunning = true;
+    void this.executeSync(options).catch((error) => {
+      console.error("Background IG sync error:", error);
+    });
+
+    const modeLabel =
+      options?.mode === "month" && options.month ? ` (${options.month})` : "";
+    return {
+      started: true,
+      alreadyRunning: false,
+      discoveredCount: 0,
+      downloadedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      message: `Sinkronisasi Instagram${modeLabel} dimulai di latar belakang.`,
+    };
+  }
+
+  private async executeSync(options?: IgSyncOptions): Promise<IgSyncSummary> {
+    const mode = options?.mode ?? "recent";
+    const month = options?.month;
+    const force = Boolean(options?.force);
+
     let discoveredCount = 0;
     let downloadedCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
 
     try {
-      const mode = options?.mode ?? "recent";
-      const month = options?.month;
-      const force = Boolean(options?.force);
-
       if (mode === "month") {
         if (!month) {
-          throw new Error("Parameter month (YYYY-MM) wajib diisi untuk mode month.");
+          throw new Error(
+            "Parameter month (YYYY-MM) wajib diisi untuk mode month."
+          );
         }
         parseMonthRange(month);
       }
@@ -192,6 +233,7 @@ export class IgSyncService {
           : fetchedPosts;
 
       discoveredCount = posts.length;
+      const sameDateHashCache = new Map<string, Set<string>>();
 
       for (const fetched of posts) {
         const existing = await this.db.igPost.findUnique({
@@ -226,6 +268,7 @@ export class IgSyncService {
         const outcome = await this.processPostWithDedup(fetched, {
           force,
           existedBefore: Boolean(existing),
+          sameDateHashCache,
         });
 
         if (outcome === "downloaded") {
@@ -237,8 +280,33 @@ export class IgSyncService {
         }
       }
 
+      const sortedTimestamps = fetchedPosts
+        .map((p) => p.publishedAt.getTime())
+        .filter((ts) => Number.isFinite(ts) && ts > 0)
+        .sort((a, b) => a - b);
+      const oldestFetchedAt =
+        sortedTimestamps.length > 0
+          ? new Date(sortedTimestamps[0]).toISOString()
+          : null;
+      const newestFetchedAt =
+        sortedTimestamps.length > 0
+          ? new Date(sortedTimestamps[sortedTimestamps.length - 1]).toISOString()
+          : null;
+
       const modeLabel = mode === "month" && month ? ` (${month})` : "";
-      const message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.`;
+      let message: string;
+      if (discoveredCount === 0) {
+        if (mode === "month" && month) {
+          message =
+            fetchedPosts.length === 0
+              ? `Sync @${username}${modeLabel}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept). Periksa koneksi atau ig_session_cookie di Settings.`
+              : `Sync @${username}${modeLabel}: 0 post cocok dengan bulan ${month} (dari ${fetchedPosts.length} post yang ditemukan).`;
+        } else {
+          message = `Sync @${username}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept).`;
+        }
+      } else {
+        message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.`;
+      }
 
       await this.db.activityLog.create({
         data: {
@@ -251,6 +319,10 @@ export class IgSyncService {
             mode,
             month: month ?? null,
             force,
+            totalInterceptedCount: fetchedPosts.length,
+            filteredOutCount: fetchedPosts.length - posts.length,
+            oldestFetchedAt,
+            newestFetchedAt,
             discoveredCount,
             downloadedCount,
             skippedCount,
@@ -286,8 +358,13 @@ export class IgSyncService {
         message,
       };
     } catch (error) {
-      const errorMessage =
+      const rawErrorMessage =
         error instanceof Error ? error.message : "Gagal sinkronisasi Instagram.";
+      const isLoginWall = /NEEDS_LOGIN_COOKIE|login/i.test(rawErrorMessage);
+      const errorMessage =
+        isLoginWall && !rawErrorMessage.includes("NEEDS_LOGIN_COOKIE")
+          ? `NEEDS_LOGIN_COOKIE: ${rawErrorMessage}`
+          : rawErrorMessage;
 
       await this.db.activityLog.create({
         data: {
@@ -295,6 +372,16 @@ export class IgSyncService {
           action: "SYNC_INSTAGRAM",
           status: "FAILED",
           message: errorMessage,
+          metadataJson: JSON.stringify({
+            mode,
+            month: month ?? null,
+            force,
+            discoveredCount,
+            downloadedCount,
+            skippedCount,
+            failedCount: failedCount + 1,
+            needsLoginCookie: isLoginWall,
+          }),
         },
       });
 
@@ -319,25 +406,43 @@ export class IgSyncService {
 
   private async processPostWithDedup(
     fetched: IgFetchedPost,
-    options?: { force?: boolean; existedBefore?: boolean }
+    options?: {
+      force?: boolean;
+      existedBefore?: boolean;
+      sameDateHashCache?: Map<string, Set<string>>;
+    }
   ): Promise<"downloaded" | "skipped" | "failed"> {
     const force = Boolean(options?.force);
     const existedBefore = Boolean(options?.existedBefore);
 
-    const existingSameDateHashes = new Set<string>();
-    if (!force) {
-      const sameDateFiles = await findSameDateFilesInStorage(
-        fetched.publishedAt
-      );
-      for (const relPath of sameDateFiles) {
-        try {
-          const abs = resolveStoragePath(relPath);
-          const buf = await fs.readFile(abs);
-          existingSameDateHashes.add(computeBufferSha256(buf));
-        } catch {
-          // Ignore missing/unreadable files
+    const witaDateKey = formatWitaDateKey(fetched.publishedAt);
+    let existingSameDateHashes = options?.sameDateHashCache?.get(witaDateKey);
+
+    if (!existingSameDateHashes) {
+      existingSameDateHashes = new Set<string>();
+      if (!force) {
+        const sameDateFiles = new Set<string>(
+          await findSameDateFilesInStorage(fetched.publishedAt)
+        );
+        if (witaDateKey !== formatUtcDateKey(fetched.publishedAt)) {
+          const witaShifted = new Date(
+            fetched.publishedAt.getTime() + 8 * 60 * 60 * 1000
+          );
+          for (const relPath of await findSameDateFilesInStorage(witaShifted)) {
+            sameDateFiles.add(relPath);
+          }
+        }
+        for (const relPath of sameDateFiles) {
+          try {
+            const abs = resolveStoragePath(relPath);
+            const buf = await fs.readFile(abs);
+            existingSameDateHashes.add(computeBufferSha256(buf));
+          } catch {
+            // Ignore missing/unreadable files
+          }
         }
       }
+      options?.sameDateHashCache?.set(witaDateKey, existingSameDateHashes);
     }
 
     const post = await this.db.igPost.upsert({
@@ -477,9 +582,8 @@ export class IgSyncService {
     );
     const sessionCookie = rawSessionCookie.trim() || undefined;
 
-    const year = post.publishedAt.getUTCFullYear();
-    const monthNum = String(post.publishedAt.getUTCMonth() + 1).padStart(2, "0");
-    const month = `${year}-${monthNum}`;
+    const witaKey = formatWitaDateKey(post.publishedAt);
+    const month = `${witaKey.slice(0, 4)}-${witaKey.slice(4, 6)}`;
 
     const includeVideoThumbnail =
       videoHandling !== "SKIP" && videoHandling !== "SKIP_VIDEO";

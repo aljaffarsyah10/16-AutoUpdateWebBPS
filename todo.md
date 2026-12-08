@@ -4,6 +4,41 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 ---
 
+## 0. Investigasi & Perbaikan Bug Download Bulk 1 Bulan (Prioritas Mendesak)
+
+Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services/ig-sync.service.ts`, `src/lib/services/month-filter.ts`, dan `src/app/api/instagram/sync/route.ts` yang menyebabkan download bulk 1 bulan tidak berjalan / tidak mengunduh gambar:
+
+### 0.1 Pengujian Terlebih Dahulu (Test-First)
+- [x] **Buat unit test kasus *pinned post* & post tidak urut (*out-of-order*) saat scroll bulanan**
+  - Uji bahwa keberadaan 1 post lama (mis. *pinned post* dari bulan/tahun sebelumnya di bagian atas grid) tidak langsung menghentikan pagination sebelum seluruh post bulan target terkumpul.
+- [x] **Buat unit test `extractPostsFromIgPayload` & `mergePosts` untuk node tanpa `taken_at`**
+  - Uji agar node parsial tanpa `taken_at`/`taken_at_timestamp` tidak otomatis dianggap tanggal hari ini (`new Date()`), dan `mergePosts` memperbarui data post jika node berikutnya memiliki `taken_at` atau resolusi gambar lebih lengkap.
+- [x] **Buat unit test deteksi login wall / sesi IG kedaluwarsa & batas zona waktu WITA (`UTC+8`)**
+  - Uji deteksi redirect `/accounts/login/` atau modal login agar mengembalikan pesan error yang jelas (`NEEDS_LOGIN_COOKIE`), serta uji batas bulan untuk post di awal/akhir bulan pada zona waktu `Asia/Makassar (UTC+8)`.
+
+### 0.2 Perbaikan Scraper & Pagination Bulanan (`src/lib/adapters/ig-fetcher.ts`)
+- [x] **Perbaiki kondisi berhenti scroll (*stop condition*) agar tidak terhenti oleh *pinned post***
+  - Saat ini `hasOlderThanMonthStart` memakai `interceptedPosts.some((p) => p.publishedAt < monthRange.start)` dan DOM fallback langsung `break` pada post pertama yang `< monthRange.start`.
+  - Ubah logika agar hanya berhenti jika **batch terbaru / beberapa post kronologis berturut-turut di bagian bawah** sudah lebih lama dari `monthRange.start` (abaikan *pinned post* di awal grid).
+- [x] **Jangan fallback `publishedAt` ke `new Date()` saat `taken_at` hilang & perbaiki `mergePosts`**
+  - Di `extractPublishedAt()`, jangan samakan timestamp kosong dengan `new Date()` untuk node GraphQL/script yang tidak lengkap; abaikan atau tandai tidak bertanggal agar tidak salah masuk ke bulan berjalan.
+  - Perbarui `mergePosts()` agar menggabungkan/mengganti entry yang sudah ada jika payload berikutnya membawa `publishedAt` yang valid atau `mediaUrls` lebih lengkap/tidak ter-crop.
+- [x] **Tambahkan deteksi Login Wall, perbaiki mekanisme scroll & dukung link `/reel/`**
+  - Deteksi jika Instagram mengarahkan ke `/accounts/login/` atau memunculkan modal login saat scroll (tampilkan pesan diagnostik jelas agar user memperbarui `ig_session_cookie` di Settings).
+  - Perbaiki pemicu lazy-load saat scroll (mis. `scrollIntoView` pada item grid terakhir + tunggu response GraphQL `graphql/query` / `/api/v1/` selain `window.scrollTo`), serta naikkan toleransi `MAX_STAGNANT_SCROLLS` / `MAX_MONTH_SCROLL_ITERATIONS` jika perlu.
+  - Sertakan selector `a[href*="/reel/"]` pada fallback DOM scraping (saat ini hanya `a[href*="/p/"]`).
+
+### 0.3 Sinkronisasi Zona Waktu, Eksekusi Background & Diagnostik (`month-filter.ts`, `ig-sync.service.ts`, `/api/instagram/sync`)
+- [x] **Sesuaikan batas bulan (`parseMonthRange`) dengan zona waktu `Asia/Makassar` (`UTC+8`)**
+  - Saat ini `parseMonthRange` memakai `Date.UTC(...)`, sehingga post tanggal 1 pukul `00:00–07:59 WITA` masuk ke bulan sebelumnya. Gunakan offset `UTC+8` (atau helper zona waktu konsisten) untuk filter bulan dan `formatDateKey`.
+- [x] **Hindari HTTP timeout pada sync bulk 1 bulan (`POST /api/instagram/sync`)**
+  - Saat ini `POST /api/instagram/sync` menunggu seluruh proses Playwright scroll + download puluhan gambar selesai dalam 1 request HTTP sinkron, sehingga rentan timeout di browser/server.
+  - Jalankan `syncNow()` di background (atau kembalikan status `started: true` segera) dan biarkan UI `/instagram` melakukan polling status `syncRunning` + progres download dari `/api/instagram/posts` / `/api/logs`.
+- [x] **Tambahkan log diagnostik detail pada `ActivityLog` & ringkasan UI saat 0 post terunduh**
+  - Catat jumlah total post ter-intercept, rentang tanggal tertua–termuda yang ditemukan, apakah terkena login wall, dan alasan post dilewati/tidak cocok bulan target agar mudah ditelusuri jika hasil download kosong.
+
+---
+
 ## 1. Prioritas Perbaikan Utama — Scraper & Downloader Per Bulan + Deduplikasi
 
 > **Catatan eksekusi:** Kerjakan bagian **Pengujian (Test-First)** terlebih dahulu sebelum mengubah kode implementasi.

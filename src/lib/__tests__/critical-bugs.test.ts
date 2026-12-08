@@ -173,9 +173,9 @@ describe("critical-bugs: ig_video_handling & FULL_AUTO queue trigger", () => {
   let pngBuffer: Buffer;
 
   beforeEach(async () => {
-    originalStorageDir = process.env.STORAGE_DIR;
+    originalStorageDir = process.env.STORAGE_ROOT;
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "bps-critical-test-"));
-    process.env.STORAGE_DIR = tempDir;
+    process.env.STORAGE_ROOT = tempDir;
     pngBuffer = await createSolidPng(12, 84, 168);
 
     mock.method(globalThis, "fetch", async () => {
@@ -189,9 +189,9 @@ describe("critical-bugs: ig_video_handling & FULL_AUTO queue trigger", () => {
   afterEach(async () => {
     mock.restoreAll();
     if (originalStorageDir === undefined) {
-      delete process.env.STORAGE_DIR;
+      delete process.env.STORAGE_ROOT;
     } else {
-      process.env.STORAGE_DIR = originalStorageDir;
+      process.env.STORAGE_ROOT = originalStorageDir;
     }
     await fs.rm(tempDir, { recursive: true, force: true });
   });

@@ -201,11 +201,11 @@ function setupFakePrisma() {
 }
 
 describe("month-filter: parsing, boundaries & stop condition", () => {
-  it("parseMonthRange returns exact UTC start and end of month", () => {
+  it("parseMonthRange returns exact WITA (UTC+8) start and end of month", () => {
     const range = parseMonthRange("2026-12");
     assert.equal(range.month, "2026-12");
-    assert.equal(range.start.toISOString(), "2026-12-01T00:00:00.000Z");
-    assert.equal(range.end.toISOString(), "2026-12-31T23:59:59.999Z");
+    assert.equal(range.start.toISOString(), "2026-11-30T16:00:00.000Z");
+    assert.equal(range.end.toISOString(), "2026-12-31T15:59:59.999Z");
   });
 
   it("parseMonthRange throws on invalid month formats", () => {
@@ -214,36 +214,36 @@ describe("month-filter: parsing, boundaries & stop condition", () => {
     }
   });
 
-  it("isDateInMonth checks inclusive UTC month boundaries", () => {
+  it("isDateInMonth checks inclusive WITA (UTC+8) month boundaries", () => {
     assert.equal(
-      isDateInMonth(new Date("2026-12-01T00:00:00.000Z"), "2026-12"),
+      isDateInMonth(new Date("2026-11-30T16:00:00.000Z"), "2026-12"),
       true
     );
     assert.equal(
-      isDateInMonth(new Date("2026-12-31T23:59:59.999Z"), "2026-12"),
+      isDateInMonth(new Date("2026-12-31T15:59:59.999Z"), "2026-12"),
       true
     );
     assert.equal(
-      isDateInMonth(new Date("2026-11-30T23:59:59.999Z"), "2026-12"),
+      isDateInMonth(new Date("2026-11-30T15:59:59.999Z"), "2026-12"),
       false
     );
     assert.equal(
-      isDateInMonth(new Date("2027-01-01T00:00:00.000Z"), "2026-12"),
+      isDateInMonth(new Date("2026-12-31T16:00:00.000Z"), "2026-12"),
       false
     );
   });
 
-  it("isDateBeforeMonth detects pagination stop condition", () => {
+  it("isDateBeforeMonth detects pagination stop condition in WITA (UTC+8)", () => {
     assert.equal(
-      isDateBeforeMonth(new Date("2026-11-30T23:59:59.999Z"), "2026-12"),
+      isDateBeforeMonth(new Date("2026-11-30T15:59:59.999Z"), "2026-12"),
       true
     );
     assert.equal(
-      isDateBeforeMonth(new Date("2026-12-01T00:00:00.000Z"), "2026-12"),
+      isDateBeforeMonth(new Date("2026-11-30T16:00:00.000Z"), "2026-12"),
       false
     );
     assert.equal(
-      isDateBeforeMonth(new Date("2027-01-01T00:00:00.000Z"), "2026-12"),
+      isDateBeforeMonth(new Date("2026-12-31T16:00:00.000Z"), "2026-12"),
       false
     );
   });

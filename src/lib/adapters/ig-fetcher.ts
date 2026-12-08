@@ -1,16 +1,17 @@
-import { chromium, type BrowserContext } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
 import {
   IgFetchedPostSchema,
   type IgFetchedPost,
   type IgFetchOptions,
   type IIgFetcherAdapter,
 } from "@/lib/adapters/types";
+import { parseMonthRange } from "@/lib/services/month-filter";
 
 type PlaywrightCookie = Parameters<BrowserContext["addCookies"]>[0][number];
 
-const MAX_MONTH_SCROLL_ITERATIONS = 25;
+const MAX_MONTH_SCROLL_ITERATIONS = 40;
 const SCROLL_WAIT_MS = 2000;
-const MAX_STAGNANT_SCROLLS = 2;
+const MAX_STAGNANT_SCROLLS = 4;
 const MAX_CAROUSEL_NEXT_CLICKS = 15;
 
 export interface IgImageCandidate {
@@ -347,10 +348,13 @@ function extractCaptionText(node: Record<string, unknown>): string {
   return "";
 }
 
-function extractPublishedAt(node: Record<string, unknown>): Date {
+function extractPublishedAt(node: Record<string, unknown>): Date | null {
   const ts =
     asNumber(node.taken_at_timestamp) ?? asNumber(node.taken_at) ?? undefined;
-  return ts ? new Date(ts * 1000) : new Date();
+  if (ts !== undefined && ts > 0) {
+    return new Date(ts * 1000);
+  }
+  return null;
 }
 
 function mapIgMediaNodeToPost(
@@ -360,13 +364,15 @@ function mapIgMediaNodeToPost(
   const shortcode = asString(node.shortcode) ?? asString(node.code);
   if (!shortcode) return null;
 
+  const publishedAt = extractPublishedAt(node);
+  if (!publishedAt) return null;
+
   const igPostId =
     asString(node.id) ??
     (asNumber(node.pk) !== undefined ? String(node.pk) : asString(node.pk)) ??
     shortcode;
   const permalink = `https://www.instagram.com/p/${shortcode}/`;
   const captionRaw = extractCaptionText(node);
-  const publishedAt = extractPublishedAt(node);
 
   let mediaType: "IMAGE" | "CAROUSEL" | "VIDEO" = "IMAGE";
   const mediaUrls: string[] = [];
@@ -469,23 +475,8 @@ function collectPostsFromUnknown(
   if (looksLikeIgPostNode(record)) {
     const mapped = mapIgMediaNodeToPost(record, includeVideoThumbnail);
     if (mapped) {
-      const existingIdx = results.findIndex(
-        (p) => p.shortcode === mapped.shortcode
-      );
-      if (existingIdx === -1) {
-        seenShortcodes.add(mapped.shortcode);
-        results.push(mapped);
-      } else {
-        const existing = results[existingIdx];
-        const existingCropped = existing.mediaUrls.every(isCroppedOrThumbnailUrl);
-        const nextUncropped = mapped.mediaUrls.some((u) => !isCroppedOrThumbnailUrl(u));
-        if (
-          (existingCropped && nextUncropped) ||
-          mapped.mediaUrls.length > existing.mediaUrls.length
-        ) {
-          results[existingIdx] = mapped;
-        }
-      }
+      mergePosts(results, [mapped]);
+      seenShortcodes.add(mapped.shortcode);
     }
     return;
   }
@@ -551,11 +542,9 @@ export function extractPostsFromScriptTexts(
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       const posts = extractPostsFromIgPayload(parsed, includeVideoThumbnail);
+      mergePosts(results, posts);
       for (const post of posts) {
-        if (!seenShortcodes.has(post.shortcode)) {
-          seenShortcodes.add(post.shortcode);
-          results.push(post);
-        }
+        seenShortcodes.add(post.shortcode);
       }
     } catch {
       // Ignore malformed JSON script tags
@@ -565,16 +554,82 @@ export function extractPostsFromScriptTexts(
   return results;
 }
 
-function parseMonthRange(month: string): { start: Date; end: Date } {
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month.trim());
-  if (!match) {
-    throw new Error(`Invalid month format "${month}". Expected YYYY-MM.`);
+export function shouldStopMonthScroll(input: {
+  posts: Array<{ publishedAt: Date }>;
+  newBatchPosts: Array<{ publishedAt: Date }>;
+  monthStart: Date;
+}): boolean {
+  void input.posts;
+  if (input.newBatchPosts.length === 0) return false;
+  const monthStartMs = input.monthStart.getTime();
+  const dated = input.newBatchPosts.filter(
+    (p) => p.publishedAt.getTime() > 0
+  );
+  if (dated.length === 0) return false;
+  return dated.every((p) => p.publishedAt.getTime() < monthStartMs);
+}
+
+export function detectIgLoginWall(input: {
+  url?: string;
+  bodyText?: string;
+  hasLoginForm?: boolean;
+}): boolean {
+  if (input.hasLoginForm === true) return true;
+  if (input.url && /\/accounts\/login|\/challenge\/|\/consent\//i.test(input.url)) {
+    return true;
   }
-  const year = Number(match[1]);
-  const monthIndex = Number(match[2]) - 1;
-  const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
-  const end = new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59, 999));
-  return { start, end };
+  if (input.bodyText) {
+    const text = input.bodyText.toLowerCase();
+    if (
+      text.includes("log in to continue") ||
+      text.includes("log in to instagram") ||
+      text.includes("masuk untuk melanjutkan") ||
+      text.includes("masuk ke instagram") ||
+      text.includes("create an account or log in") ||
+      text.includes("you must be logged in")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function assertNoLoginWall(
+  page: Page,
+  contextLabel: string
+): Promise<void> {
+  const wallState = await page.evaluate(() => {
+    const hasLoginForm = Boolean(
+      document.querySelector(
+        'form#loginForm, input[name="username"], input[name="password"]'
+      )
+    );
+    const bodyText = (document.body?.innerText ?? "").slice(0, 4000);
+    return {
+      url: window.location.href,
+      bodyText,
+      hasLoginForm,
+    };
+  });
+
+  if (detectIgLoginWall(wallState)) {
+    throw new Error(
+      `NEEDS_LOGIN_COOKIE: Instagram menampilkan halaman/modal login saat ${contextLabel} (${wallState.url}). Perbarui ig_session_cookie di Settings.`
+    );
+  }
+}
+
+async function scrollProfileGrid(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const links = Array.from(
+      document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')
+    );
+    const lastLink = links[links.length - 1];
+    if (lastLink) {
+      lastLink.scrollIntoView({ behavior: "instant", block: "end" });
+    }
+    window.scrollTo(0, document.body.scrollHeight);
+  });
 }
 
 function normalizeSameSite(
@@ -665,14 +720,50 @@ function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
   return cookies;
 }
 
-function mergePosts(target: IgFetchedPost[], incoming: IgFetchedPost[]): void {
+export function mergePosts(
+  target: IgFetchedPost[],
+  incoming: IgFetchedPost[]
+): void {
   for (const post of incoming) {
-    if (
-      !target.some(
-        (p) => p.igPostId === post.igPostId || p.shortcode === post.shortcode
-      )
-    ) {
+    const existingIdx = target.findIndex(
+      (p) => p.igPostId === post.igPostId || p.shortcode === post.shortcode
+    );
+    if (existingIdx === -1) {
       target.push(post);
+      continue;
+    }
+
+    const existing = target[existingIdx];
+    const existingUndated = existing.publishedAt.getTime() <= 0;
+    const incomingDated = post.publishedAt.getTime() > 0;
+    const existingAllCropped =
+      existing.mediaUrls.length === 0 ||
+      existing.mediaUrls.every(isCroppedOrThumbnailUrl);
+    const incomingHasUncropped = post.mediaUrls.some(
+      (u) => !isCroppedOrThumbnailUrl(u)
+    );
+    const shouldUpgradeMedia =
+      (existingAllCropped && incomingHasUncropped) ||
+      post.mediaUrls.length > existing.mediaUrls.length;
+
+    if ((existingUndated && incomingDated) || shouldUpgradeMedia) {
+      target[existingIdx] = {
+        ...existing,
+        ...post,
+        publishedAt: incomingDated ? post.publishedAt : existing.publishedAt,
+        captionRaw:
+          post.captionRaw.length >= existing.captionRaw.length
+            ? post.captionRaw
+            : existing.captionRaw,
+        mediaUrls:
+          shouldUpgradeMedia ||
+          (existingUndated &&
+            incomingDated &&
+            post.mediaUrls.length >= existing.mediaUrls.length)
+            ? post.mediaUrls
+            : existing.mediaUrls,
+        mediaType: shouldUpgradeMedia ? post.mediaType : existing.mediaType,
+      };
     }
   }
 }
@@ -738,6 +829,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         .waitForSelector('a[href*="/p/"], a[href*="/reel/"]', { timeout: 15000 })
         .catch(() => undefined);
       await page.waitForTimeout(SCROLL_WAIT_MS);
+      await assertNoLoginWall(page, "membuka profil");
 
       if (interceptedPosts.length === 0) {
         const profileScriptTexts = await page.$$eval(
@@ -755,18 +847,29 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
       if (interceptedPosts.length > 0) {
         if (monthRange) {
-          const hasOlderThanMonthStart = () =>
-            interceptedPosts.some((p) => p.publishedAt < monthRange.start);
-
           let stagnantScrolls = 0;
           for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
-            if (hasOlderThanMonthStart()) break;
+            await assertNoLoginWall(page, "melakukan scroll bulanan");
+            const prevShortcodes = new Set(
+              interceptedPosts.map((p) => p.shortcode)
+            );
             const prevCount = interceptedPosts.length;
-            await page.evaluate(() => {
-              window.scrollTo(0, document.body.scrollHeight);
-            });
+
+            await scrollProfileGrid(page);
             await page.waitForTimeout(SCROLL_WAIT_MS);
-            if (hasOlderThanMonthStart()) break;
+
+            const newBatchPosts = interceptedPosts.filter(
+              (p) => !prevShortcodes.has(p.shortcode)
+            );
+            if (
+              shouldStopMonthScroll({
+                posts: interceptedPosts,
+                newBatchPosts,
+                monthStart: monthRange.start,
+              })
+            ) {
+              break;
+            }
 
             if (interceptedPosts.length === prevCount) {
               stagnantScrolls += 1;
@@ -791,8 +894,9 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         let prevLinkCount = 0;
         let stagnantScrolls = 0;
         for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
+          await assertNoLoginWall(page, "melakukan scroll fallback");
           const currentLinkCount = await page.$$eval(
-            'a[href*="/p/"]',
+            'a[href*="/p/"], a[href*="/reel/"]',
             (anchors) => anchors.length
           );
           if (i > 0 && currentLinkCount === prevLinkCount) {
@@ -803,34 +907,37 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           }
           prevLinkCount = currentLinkCount;
 
-          await page.evaluate(() => {
-            window.scrollTo(0, document.body.scrollHeight);
-          });
+          await scrollProfileGrid(page);
           await page.waitForTimeout(SCROLL_WAIT_MS);
         }
       }
 
-      const postLinks = await page.$$eval('a[href*="/p/"]', (anchors) => {
-        const seen = new Set<string>();
-        const results: Array<{ href: string; shortcode: string }> = [];
-        for (const a of anchors) {
-          const href = a.getAttribute("href") || "";
-          const match = href.match(/\/p\/([A-Za-z0-9_-]+)/);
-          if (match && !seen.has(match[1])) {
-            seen.add(match[1]);
-            results.push({
-              href: `https://www.instagram.com/p/${match[1]}/`,
-              shortcode: match[1],
-            });
+      const postLinks = await page.$$eval(
+        'a[href*="/p/"], a[href*="/reel/"]',
+        (anchors) => {
+          const seen = new Set<string>();
+          const results: Array<{ href: string; shortcode: string }> = [];
+          for (const a of anchors) {
+            const href = a.getAttribute("href") || "";
+            const match = href.match(/\/(p|reel)\/([A-Za-z0-9_-]+)/);
+            if (match && !seen.has(match[2])) {
+              seen.add(match[2]);
+              results.push({
+                href: `https://www.instagram.com/${match[1]}/${match[2]}/`,
+                shortcode: match[2],
+              });
+            }
           }
+          return results;
         }
-        return results;
-      });
+      );
 
       const targetLinks = monthRange ? postLinks : postLinks.slice(0, limit);
       const fallbackPosts: IgFetchedPost[] = [];
+      let consecutiveOlderCount = 0;
 
-      for (const item of targetLinks) {
+      for (let idx = 0; idx < targetLinks.length; idx++) {
+        const item = targetLinks[idx];
         try {
           await page.goto(item.href, {
             waitUntil: "domcontentloaded",
@@ -946,8 +1053,15 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           if (postData) {
             if (monthRange) {
               if (postData.publishedAt < monthRange.start) {
-                break;
+                if (idx >= 3) {
+                  consecutiveOlderCount += 1;
+                  if (consecutiveOlderCount >= 3) {
+                    break;
+                  }
+                }
+                continue;
               }
+              consecutiveOlderCount = 0;
               if (postData.publishedAt > monthRange.end) {
                 continue;
               }
