@@ -104,7 +104,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
   - `PlaywrightBpsUploadAdapter` saat ini membuka `newContext()` baru dan login ulang untuk setiap item upload. Simpan `storageState`/cookies agar tidak login berulang kali pada setiap job.
 - [ ] **Dukungan Multi-Gambar (Carousel) saat Upload ke Web BPS**
   - `PlaywrightBpsUploadAdapter` dan `ApiBpsUploadAdapter` saat ini hanya mengunggah `primaryImagePath` dan mengabaikan `additionalImagePaths`.
-- [ ] **Implementasikan Auto-Retry Otomatis dengan Exponential Backoff**
+- [x] **Implementasikan Auto-Retry Otomatis dengan Exponential Backoff**
   - `BpsQueueService` (`src/lib/services/bps-queue.service.ts`) sudah memiliki `MAX_RETRIES = 3`, tetapi saat gagal status langsung diubah menjadi `FAILED_UPLOAD` sehingga tidak dicoba ulang otomatis. Tambahkan penjadwalan retry otomatis untuk error jaringan/timeout/5xx sebelum menandai gagal permanen.
 
 ---
@@ -113,7 +113,7 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 
 - [x] **Terapkan Role-Based Access Control (`ADMIN` vs `OPERATOR`)**
   - `requireAuth()` di `src/lib/auth.ts` baru mengecek status login. Batasi akses pengaturan kredensial & konfigurasi sistem sensitif (`/api/settings`, manajemen user) khusus untuk role `ADMIN`.
-- [ ] **Tambahkan Proteksi Rute Server-Side (Proxy / Auth Guard)**
+- [x] **Tambahkan Proteksi Rute Server-Side (Proxy / Auth Guard)**
   - Saat ini halaman seperti `/dashboard`, `/instagram`, `/upload-queue`, `/logs`, dan `/settings` baru redirect ke `/login` di client-side setelah API mengembalikan `401`. Tambahkan guard di level server/proxy agar halaman terproteksi sebelum dirender.
 - [ ] **Tambahkan Halaman/API Manajemen User**
   - Saat ini akun admin/operator hanya dibuat lewat `prisma/seed.ts`. Perlu UI & endpoint CRUD user (tambah user, ubah role, reset password).

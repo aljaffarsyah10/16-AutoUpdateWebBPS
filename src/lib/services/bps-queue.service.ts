@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { IBpsUploadAdapter } from "@/lib/adapters/types";
+import type { BpsUploadResult, IBpsUploadAdapter } from "@/lib/adapters/types";
 import {
   ApiBpsUploadAdapter,
   PlaywrightBpsUploadAdapter,
@@ -7,7 +7,46 @@ import {
 import { resolveStoragePath } from "@/lib/storage";
 import { getSetting } from "@/lib/services/settings.service";
 
-const MAX_RETRIES = 3;
+export const MAX_RETRIES = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 2000;
+
+const TRANSIENT_ERROR_CODES = new Set([
+  "API_UPLOAD_ERROR",
+  "PLAYWRIGHT_UPLOAD_ERROR",
+  "HTTP_408",
+  "HTTP_429",
+  "HTTP_500",
+  "HTTP_502",
+  "HTTP_503",
+  "HTTP_504",
+  "NETWORK_TIMEOUT",
+  "TIMEOUT",
+]);
+
+function isTransientUploadFailure(result: BpsUploadResult): boolean {
+  if (result.needsManualAction) {
+    return false;
+  }
+
+  if (result.errorCode) {
+    if (TRANSIENT_ERROR_CODES.has(result.errorCode)) {
+      return true;
+    }
+    if (/^HTTP_5\d{2}$/.test(result.errorCode)) {
+      return true;
+    }
+    return false;
+  }
+
+  return Boolean(
+    result.errorMessage &&
+      /timeout|timed out|network|econnreset|etimedout/i.test(result.errorMessage)
+  );
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const globalForQueue = globalThis as unknown as {
   bpsQueueRunning?: boolean;
@@ -21,6 +60,13 @@ async function selectAdapter(): Promise<IBpsUploadAdapter> {
   return new PlaywrightBpsUploadAdapter();
 }
 
+export interface BpsQueueServiceDeps {
+  db?: typeof prisma;
+  selectAdapter?: () => Promise<IBpsUploadAdapter>;
+  sleep?: (ms: number) => Promise<void>;
+  baseDelayMs?: number;
+}
+
 export interface QueueRunSummary {
   started: boolean;
   alreadyRunning: boolean;
@@ -30,6 +76,18 @@ export interface QueueRunSummary {
 }
 
 export class BpsQueueService {
+  private readonly db: typeof prisma;
+  private readonly selectAdapterFn: () => Promise<IBpsUploadAdapter>;
+  private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly baseDelayMs: number;
+
+  constructor(deps?: BpsQueueServiceDeps) {
+    this.db = deps?.db ?? prisma;
+    this.selectAdapterFn = deps?.selectAdapter ?? selectAdapter;
+    this.sleepFn = deps?.sleep ?? defaultSleep;
+    this.baseDelayMs = deps?.baseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+  }
+
   isRunning(): boolean {
     return Boolean(globalForQueue.bpsQueueRunning);
   }
@@ -52,7 +110,7 @@ export class BpsQueueService {
 
     try {
       while (true) {
-        const nextJob = await prisma.bpsPublishJob.findFirst({
+        const nextJob = await this.db.bpsPublishJob.findFirst({
           where: { uploadStatus: "QUEUED_FOR_UPLOAD" },
           orderBy: { createdAt: "asc" },
         });
@@ -81,7 +139,7 @@ export class BpsQueueService {
   }
 
   async executeJob(jobId: string): Promise<boolean> {
-    const job = await prisma.bpsPublishJob.findUnique({
+    const job = await this.db.bpsPublishJob.findUnique({
       where: { id: jobId },
       include: {
         igPost: {
@@ -102,7 +160,7 @@ export class BpsQueueService {
     }
 
     if (job.retryCount >= MAX_RETRIES) {
-      await prisma.bpsPublishJob.update({
+      await this.db.bpsPublishJob.update({
         where: { id: job.id },
         data: {
           uploadStatus: "FAILED_UPLOAD",
@@ -117,7 +175,7 @@ export class BpsQueueService {
       mediaFiles.find((m) => m.isPrimary) ?? mediaFiles[0];
 
     if (!primaryMedia) {
-      await prisma.bpsPublishJob.update({
+      await this.db.bpsPublishJob.update({
         where: { id: job.id },
         data: {
           uploadStatus: "FAILED_UPLOAD",
@@ -127,7 +185,7 @@ export class BpsQueueService {
       return false;
     }
 
-    await prisma.bpsPublishJob.update({
+    await this.db.bpsPublishJob.update({
       where: { id: job.id },
       data: {
         uploadStatus: "UPLOADING",
@@ -140,81 +198,146 @@ export class BpsQueueService {
       .filter((m) => m.id !== primaryMedia.id)
       .map((m) => resolveStoragePath(m.filePath));
 
-    const adapter = await selectAdapter();
-    const result = await adapter.uploadPost({
-      jobId: job.id,
-      title: job.editedTitle,
-      content: job.editedContent,
-      category: job.category,
-      publishedAt: job.igPost.publishedAt,
-      primaryImagePath,
-      additionalImagePaths,
-    });
+    const adapter = await this.selectAdapterFn();
+    let currentRetryCount = job.retryCount;
+    let attempt = 0;
 
-    if (result.success) {
-      await prisma.bpsPublishJob.update({
+    while (currentRetryCount < MAX_RETRIES) {
+      attempt += 1;
+      let result: BpsUploadResult;
+      try {
+        result = await adapter.uploadPost({
+          jobId: job.id,
+          title: job.editedTitle,
+          content: job.editedContent,
+          category: job.category,
+          publishedAt: job.igPost.publishedAt,
+          primaryImagePath,
+          additionalImagePaths,
+        });
+      } catch (error) {
+        result = {
+          success: false,
+          errorCode: "NETWORK_TIMEOUT",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : "Terjadi kesalahan jaringan saat upload ke Web BPS.",
+        };
+      }
+
+      if (result.success) {
+        await this.db.bpsPublishJob.update({
+          where: { id: job.id },
+          data: {
+            uploadStatus: "PUBLISHED",
+            bpsPostId: result.bpsPostId ?? null,
+            bpsPublishedUrl: result.bpsPublishedUrl ?? null,
+            publishedToBpsAt: new Date(),
+            errorMessage: null,
+            errorScreenshotPath: null,
+          },
+        });
+
+        await this.db.activityLog.create({
+          data: {
+            stage: "STAGE_2",
+            action: "UPLOAD_BPS",
+            status: "SUCCESS",
+            message: `Berhasil publish "${job.editedTitle}" ke Web BPS.`,
+            metadataJson: JSON.stringify({
+              jobId: job.id,
+              adapter: adapter.name,
+              attempt,
+              bpsPublishedUrl: result.bpsPublishedUrl,
+            }),
+          },
+        });
+
+        return true;
+      }
+
+      currentRetryCount += 1;
+      const canRetry =
+        !result.needsManualAction &&
+        isTransientUploadFailure(result) &&
+        currentRetryCount < MAX_RETRIES;
+
+      if (canRetry) {
+        const delayMs = this.baseDelayMs * Math.pow(2, attempt - 1);
+
+        await this.db.bpsPublishJob.update({
+          where: { id: job.id },
+          data: {
+            retryCount: currentRetryCount,
+            errorMessage:
+              result.errorMessage ??
+              "Upload sementara gagal, menjadwalkan percobaan ulang.",
+            errorScreenshotPath: result.errorScreenshotPath ?? null,
+          },
+        });
+
+        await this.db.activityLog.create({
+          data: {
+            stage: "STAGE_2",
+            action: "UPLOAD_BPS",
+            status: "INFO",
+            message: `Percobaan ke-${currentRetryCount}/${MAX_RETRIES} gagal sementara untuk "${job.editedTitle}". Retry dalam ${delayMs}ms.`,
+            metadataJson: JSON.stringify({
+              jobId: job.id,
+              adapter: adapter.name,
+              attempt,
+              retryCount: currentRetryCount,
+              maxRetries: MAX_RETRIES,
+              delayMs,
+              errorCode: result.errorCode,
+            }),
+          },
+        });
+
+        await this.sleepFn(delayMs);
+        continue;
+      }
+
+      const nextStatus = result.needsManualAction
+        ? "NEEDS_MANUAL_ACTION"
+        : "FAILED_UPLOAD";
+
+      await this.db.bpsPublishJob.update({
         where: { id: job.id },
         data: {
-          uploadStatus: "PUBLISHED",
-          bpsPostId: result.bpsPostId ?? null,
-          bpsPublishedUrl: result.bpsPublishedUrl ?? null,
-          publishedToBpsAt: new Date(),
-          errorMessage: null,
-          errorScreenshotPath: null,
+          uploadStatus: nextStatus,
+          retryCount: currentRetryCount,
+          errorMessage: result.errorMessage ?? "Upload ke Web BPS gagal.",
+          errorScreenshotPath: result.errorScreenshotPath ?? null,
         },
       });
 
-      await prisma.activityLog.create({
+      await this.db.activityLog.create({
         data: {
           stage: "STAGE_2",
           action: "UPLOAD_BPS",
-          status: "SUCCESS",
-          message: `Berhasil publish "${job.editedTitle}" ke Web BPS.`,
+          status: "FAILED",
+          message: result.errorMessage ?? `Gagal upload "${job.editedTitle}".`,
           metadataJson: JSON.stringify({
             jobId: job.id,
             adapter: adapter.name,
-            bpsPublishedUrl: result.bpsPublishedUrl,
+            attempt,
+            retryCount: currentRetryCount,
+            status: nextStatus,
+            errorCode: result.errorCode,
           }),
         },
       });
 
-      return true;
+      return false;
     }
-
-    const nextStatus = result.needsManualAction
-      ? "NEEDS_MANUAL_ACTION"
-      : "FAILED_UPLOAD";
-
-    await prisma.bpsPublishJob.update({
-      where: { id: job.id },
-      data: {
-        uploadStatus: nextStatus,
-        retryCount: job.retryCount + 1,
-        errorMessage: result.errorMessage ?? "Upload ke Web BPS gagal.",
-        errorScreenshotPath: result.errorScreenshotPath ?? null,
-      },
-    });
-
-    await prisma.activityLog.create({
-      data: {
-        stage: "STAGE_2",
-        action: "UPLOAD_BPS",
-        status: "FAILED",
-        message: result.errorMessage ?? `Gagal upload "${job.editedTitle}".`,
-        metadataJson: JSON.stringify({
-          jobId: job.id,
-          adapter: adapter.name,
-          status: nextStatus,
-          errorCode: result.errorCode,
-        }),
-      },
-    });
 
     return false;
   }
 
   async retryJob(jobId: string): Promise<{ ok: boolean; message: string }> {
-    const job = await prisma.bpsPublishJob.findUnique({ where: { id: jobId } });
+    const job = await this.db.bpsPublishJob.findUnique({ where: { id: jobId } });
     if (!job) {
       return { ok: false, message: "Job upload tidak ditemukan." };
     }
@@ -226,6 +349,13 @@ export class BpsQueueService {
       };
     }
 
+    if (job.uploadStatus === "UPLOADING") {
+      return {
+        ok: false,
+        message: "Job sedang dalam proses unggah (UPLOADING).",
+      };
+    }
+
     if (job.retryCount >= MAX_RETRIES) {
       return {
         ok: false,
@@ -233,7 +363,7 @@ export class BpsQueueService {
       };
     }
 
-    await prisma.bpsPublishJob.update({
+    await this.db.bpsPublishJob.update({
       where: { id: job.id },
       data: {
         uploadStatus: "QUEUED_FOR_UPLOAD",

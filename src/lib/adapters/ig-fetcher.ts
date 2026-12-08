@@ -468,9 +468,24 @@ function collectPostsFromUnknown(
   const record = value as Record<string, unknown>;
   if (looksLikeIgPostNode(record)) {
     const mapped = mapIgMediaNodeToPost(record, includeVideoThumbnail);
-    if (mapped && !seenShortcodes.has(mapped.shortcode)) {
-      seenShortcodes.add(mapped.shortcode);
-      results.push(mapped);
+    if (mapped) {
+      const existingIdx = results.findIndex(
+        (p) => p.shortcode === mapped.shortcode
+      );
+      if (existingIdx === -1) {
+        seenShortcodes.add(mapped.shortcode);
+        results.push(mapped);
+      } else {
+        const existing = results[existingIdx];
+        const existingCropped = existing.mediaUrls.every(isCroppedOrThumbnailUrl);
+        const nextUncropped = mapped.mediaUrls.some((u) => !isCroppedOrThumbnailUrl(u));
+        if (
+          (existingCropped && nextUncropped) ||
+          mapped.mediaUrls.length > existing.mediaUrls.length
+        ) {
+          results[existingIdx] = mapped;
+        }
+      }
     }
     return;
   }
@@ -715,10 +730,13 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       });
 
       await page.goto(`https://www.instagram.com/${username}/`, {
-        waitUntil: "networkidle",
+        waitUntil: "domcontentloaded",
         timeout: 45000,
       });
 
+      await page
+        .waitForSelector('a[href*="/p/"], a[href*="/reel/"]', { timeout: 15000 })
+        .catch(() => undefined);
       await page.waitForTimeout(SCROLL_WAIT_MS);
 
       if (interceptedPosts.length === 0) {
