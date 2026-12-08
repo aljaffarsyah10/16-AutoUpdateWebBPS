@@ -1080,6 +1080,8 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       // Fallback DOM scraping for public profile post links
       let prevLinkCount = 0;
       let stagnantScrolls = 0;
+      let fallbackScrollIterations = 0;
+      let fallbackStopReason: IgFetchStopReason = "MAX_ITERATIONS";
       const maxFallbackIterations = monthRange
         ? MAX_MONTH_SCROLL_ITERATIONS
         : MAX_RECENT_SCROLL_ITERATIONS;
@@ -1091,17 +1093,24 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           (anchors) => anchors.length
         );
         if (!monthRange && currentLinkCount >= limit) {
+          fallbackStopReason = "REACHED_LIMIT";
           break;
         }
         if (i > 0 && currentLinkCount === prevLinkCount) {
           stagnantScrolls += 1;
-          if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
+          if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) {
+            fallbackStopReason = !hasSessionCookie
+              ? "LOGIN_WALL"
+              : "STAGNANT_SCROLL";
+            break;
+          }
         } else {
           stagnantScrolls = 0;
         }
         prevLinkCount = currentLinkCount;
 
         await scrollProfileGrid(page);
+        fallbackScrollIterations += 1;
         await waitForScrollPagination(page, pendingResponseTasks);
       }
 
@@ -1251,6 +1260,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
                 if (idx >= 3) {
                   consecutiveOlderCount += 1;
                   if (consecutiveOlderCount >= 3) {
+                    fallbackStopReason = "PAST_MONTH_START";
                     break;
                   }
                 }
@@ -1268,8 +1278,14 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         }
       }
 
-      options.onDiagnostics?.(computeFetchDiagnostics(allFallbackPosts));
-      return fallbackPosts;
+      options.onDiagnostics?.(
+        computeFetchDiagnostics(allFallbackPosts, {
+          stopReason: fallbackStopReason,
+          hasSessionCookie,
+          scrollIterations: fallbackScrollIterations,
+        })
+      );
+      return sortPostsNewestFirst(fallbackPosts);
     } finally {
       await browser.close();
     }

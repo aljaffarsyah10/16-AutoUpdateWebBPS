@@ -313,7 +313,7 @@ export class IgSyncService {
           stopReason === "LOGIN_WALL" ||
           stopReason === "MAX_ITERATIONS");
       const cookieHint = mayNeedCookie
-        ? " ig_session_cookie belum diisi di Settings sehingga pagination Instagram dapat berhenti lebih awal."
+        ? " Instagram membatasi akses tanpa login maksimal 12 post. Isi ig_session_cookie (cookie sessionid IG yang sedang login) di halaman Settings agar bisa mengambil hingga 50 post atau 1 bulan penuh."
         : "";
       const stopReasonNote = stopReason ? ` [${stopReason}]` : "";
 
@@ -345,11 +345,18 @@ export class IgSyncService {
         message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.${partialRecentNote}`;
       }
 
+      const isBlockedByMissingCookie =
+        mayNeedCookie && discoveredCount === 0 && mode === "month";
+
       await this.db.activityLog.create({
         data: {
           stage: "STAGE_1",
           action: "SYNC_INSTAGRAM",
-          status: failedCount > 0 && downloadedCount === 0 ? "FAILED" : "SUCCESS",
+          status:
+            (failedCount > 0 && downloadedCount === 0) ||
+            isBlockedByMissingCookie
+              ? "FAILED"
+              : "SUCCESS",
           message,
           metadataJson: JSON.stringify({
             username,

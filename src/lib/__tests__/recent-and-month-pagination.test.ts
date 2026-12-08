@@ -228,6 +228,7 @@ describe("0A.1: async response sync & month stop condition", () => {
     assert.match(summary.message, /STAGNANT_SCROLL/);
     assert.match(summary.message, /ig_session_cookie/);
     assert.equal(activityLogs.length, 1);
+    assert.equal(activityLogs[0].status, "FAILED");
     const detail = JSON.parse(String(activityLogs[0].metadataJson));
     assert.equal(detail.stopReason, "STAGNANT_SCROLL");
     assert.equal(detail.hasSessionCookie, false);
