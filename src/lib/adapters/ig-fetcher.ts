@@ -4,12 +4,15 @@ import {
   type IgFetchDiagnostics,
   type IgFetchedPost,
   type IgFetchOptions,
+  type IgFetchStopReason,
   type IIgFetcherAdapter,
 } from "@/lib/adapters/types";
 import { parseMonthRange } from "@/lib/services/month-filter";
 
 type PlaywrightCookie = Parameters<BrowserContext["addCookies"]>[0][number];
 
+const MAX_RECENT_FETCH_LIMIT = 50;
+const MAX_RECENT_SCROLL_ITERATIONS = 25;
 const MAX_MONTH_SCROLL_ITERATIONS = 40;
 const SCROLL_WAIT_MS = 2000;
 const MAX_STAGNANT_SCROLLS = 4;
@@ -555,8 +558,44 @@ export function extractPostsFromScriptTexts(
   return results;
 }
 
+export function resolveEffectiveFetchLimit(
+  requestedLimit: number,
+  isMonthMode: boolean
+): number {
+  if (isMonthMode) return Number.POSITIVE_INFINITY;
+  const normalized =
+    Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.floor(requestedLimit)
+      : 10;
+  return Math.max(1, Math.min(normalized, MAX_RECENT_FETCH_LIMIT));
+}
+
+export function shouldContinueRecentScroll(input: {
+  currentCount: number;
+  limit: number;
+  stagnantScrolls: number;
+  maxStagnantScrolls: number;
+}): boolean {
+  return (
+    input.currentCount < input.limit &&
+    input.stagnantScrolls < input.maxStagnantScrolls
+  );
+}
+
+export async function settlePendingResponseTasks(
+  pendingTasks: Set<Promise<void>>
+): Promise<void> {
+  if (pendingTasks.size === 0) return;
+  await Promise.allSettled(Array.from(pendingTasks));
+}
+
 export function computeFetchDiagnostics(
-  posts: Array<{ publishedAt: Date }>
+  posts: Array<{ publishedAt: Date }>,
+  extra?: {
+    stopReason?: IgFetchStopReason;
+    hasSessionCookie?: boolean;
+    scrollIterations?: number;
+  }
 ): IgFetchDiagnostics {
   const sortedTimestamps = posts
     .map((p) => p.publishedAt.getTime())
@@ -571,6 +610,13 @@ export function computeFetchDiagnostics(
       sortedTimestamps.length > 0
         ? new Date(sortedTimestamps[sortedTimestamps.length - 1])
         : null,
+    ...(extra?.stopReason !== undefined ? { stopReason: extra.stopReason } : {}),
+    ...(extra?.hasSessionCookie !== undefined
+      ? { hasSessionCookie: extra.hasSessionCookie }
+      : {}),
+    ...(extra?.scrollIterations !== undefined
+      ? { scrollIterations: extra.scrollIterations }
+      : {}),
   };
 }
 
@@ -650,6 +696,31 @@ async function scrollProfileGrid(page: Page): Promise<void> {
     }
     window.scrollTo(0, document.body.scrollHeight);
   });
+  await page.mouse.wheel(0, 1200).catch(() => undefined);
+}
+
+async function waitForScrollPagination(
+  page: Page,
+  pendingTasks: Set<Promise<void>>
+): Promise<void> {
+  await Promise.race([
+    page
+      .waitForResponse(
+        (res) => {
+          const url = res.url();
+          return (
+            url.includes("graphql/query") ||
+            url.includes("/api/v1/") ||
+            url.includes("web_profile_info")
+          );
+        },
+        { timeout: SCROLL_WAIT_MS + 1500 }
+      )
+      .catch(() => undefined),
+    page.waitForTimeout(SCROLL_WAIT_MS),
+  ]);
+  await page.waitForTimeout(300);
+  await settlePendingResponseTasks(pendingTasks);
 }
 
 function normalizeSameSite(
@@ -797,9 +868,13 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
   async fetchRecentPosts(options: IgFetchOptions): Promise<IgFetchedPost[]> {
     const username = options.username.replace(/^@/, "").trim();
     const monthRange = options.month ? parseMonthRange(options.month) : null;
-    const limit = monthRange
-      ? Number.POSITIVE_INFINITY
-      : Math.max(1, Math.min(options.limit, 30));
+    const limit = resolveEffectiveFetchLimit(
+      options.limit,
+      Boolean(monthRange)
+    );
+    const hasSessionCookie = Boolean(
+      options.sessionCookie && options.sessionCookie.trim()
+    );
 
     const browser = await chromium.launch({ headless: true });
     try {
@@ -810,7 +885,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         locale: "id-ID",
       });
 
-      if (options.sessionCookie && options.sessionCookie.trim()) {
+      if (hasSessionCookie && options.sessionCookie) {
         const cookies = parseSessionCookies(options.sessionCookie);
         if (cookies.length > 0) {
           await context.addCookies(cookies);
@@ -819,24 +894,29 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
       const page = await context.newPage();
       const interceptedPosts: IgFetchedPost[] = [];
+      const pendingResponseTasks = new Set<Promise<void>>();
 
-      page.on("response", async (response) => {
+      page.on("response", (response) => {
         const url = response.url();
         if (
           url.includes("web_profile_info") ||
           url.includes("graphql/query") ||
           url.includes("/api/v1/")
         ) {
-          try {
-            const json = (await response.json()) as unknown;
-            const extracted = extractPostsFromIgPayload(
-              json,
-              options.includeVideoThumbnail
-            );
-            mergePosts(interceptedPosts, extracted);
-          } catch {
-            // Ignore non-JSON or unrelated API responses
-          }
+          const task = (async () => {
+            try {
+              const json = (await response.json()) as unknown;
+              const extracted = extractPostsFromIgPayload(
+                json,
+                options.includeVideoThumbnail
+              );
+              mergePosts(interceptedPosts, extracted);
+            } catch {
+              // Ignore non-JSON or unrelated API responses
+            }
+          })();
+          pendingResponseTasks.add(task);
+          void task.finally(() => pendingResponseTasks.delete(task));
         }
       });
 
@@ -849,6 +929,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         .waitForSelector('a[href*="/p/"], a[href*="/reel/"]', { timeout: 15000 })
         .catch(() => undefined);
       await page.waitForTimeout(SCROLL_WAIT_MS);
+      await settlePendingResponseTasks(pendingResponseTasks);
       await assertNoLoginWall(page, "membuka profil");
 
       if (interceptedPosts.length === 0) {
@@ -868,6 +949,9 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       if (interceptedPosts.length > 0) {
         if (monthRange) {
           let stagnantScrolls = 0;
+          let scrollIterations = 0;
+          let stopReason: IgFetchStopReason = "MAX_ITERATIONS";
+
           for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
             await assertNoLoginWall(page, "melakukan scroll bulanan");
             const prevShortcodes = new Set(
@@ -876,7 +960,8 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
             const prevCount = interceptedPosts.length;
 
             await scrollProfileGrid(page);
-            await page.waitForTimeout(SCROLL_WAIT_MS);
+            scrollIterations += 1;
+            await waitForScrollPagination(page, pendingResponseTasks);
 
             const newBatchPosts = interceptedPosts.filter(
               (p) => !prevShortcodes.has(p.shortcode)
@@ -886,23 +971,30 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
                 posts: interceptedPosts,
                 newBatchPosts,
                 monthStart: monthRange.start,
-              }) ||
-              interceptedPosts
-                .slice(3)
-                .filter((p) => p.publishedAt < monthRange.start).length >= 3
+              })
             ) {
+              stopReason = "PAST_MONTH_START";
               break;
             }
 
             if (interceptedPosts.length === prevCount) {
               stagnantScrolls += 1;
-              if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
+              if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) {
+                stopReason = "STAGNANT_SCROLL";
+                break;
+              }
             } else {
               stagnantScrolls = 0;
             }
           }
 
-          options.onDiagnostics?.(computeFetchDiagnostics(interceptedPosts));
+          options.onDiagnostics?.(
+            computeFetchDiagnostics(interceptedPosts, {
+              stopReason,
+              hasSessionCookie,
+              scrollIterations,
+            })
+          );
           return interceptedPosts.filter(
             (p) =>
               p.publishedAt >= monthRange.start &&
@@ -910,31 +1002,81 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           );
         }
 
-        options.onDiagnostics?.(computeFetchDiagnostics(interceptedPosts));
+        let stagnantScrolls = 0;
+        let scrollIterations = 0;
+        let stopReason: IgFetchStopReason =
+          interceptedPosts.length >= limit ? "REACHED_LIMIT" : "MAX_ITERATIONS";
+
+        for (
+          let i = 0;
+          i < MAX_RECENT_SCROLL_ITERATIONS &&
+          shouldContinueRecentScroll({
+            currentCount: interceptedPosts.length,
+            limit,
+            stagnantScrolls,
+            maxStagnantScrolls: MAX_STAGNANT_SCROLLS,
+          });
+          i++
+        ) {
+          await assertNoLoginWall(page, "melakukan scroll konten terbaru");
+          const prevCount = interceptedPosts.length;
+
+          await scrollProfileGrid(page);
+          scrollIterations += 1;
+          await waitForScrollPagination(page, pendingResponseTasks);
+
+          if (interceptedPosts.length >= limit) {
+            stopReason = "REACHED_LIMIT";
+            break;
+          }
+
+          if (interceptedPosts.length === prevCount) {
+            stagnantScrolls += 1;
+            if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) {
+              stopReason = "STAGNANT_SCROLL";
+              break;
+            }
+          } else {
+            stagnantScrolls = 0;
+          }
+        }
+
+        options.onDiagnostics?.(
+          computeFetchDiagnostics(interceptedPosts, {
+            stopReason,
+            hasSessionCookie,
+            scrollIterations,
+          })
+        );
         return interceptedPosts.slice(0, limit);
       }
 
       // Fallback DOM scraping for public profile post links
-      if (monthRange) {
-        let prevLinkCount = 0;
-        let stagnantScrolls = 0;
-        for (let i = 0; i < MAX_MONTH_SCROLL_ITERATIONS; i++) {
-          await assertNoLoginWall(page, "melakukan scroll fallback");
-          const currentLinkCount = await page.$$eval(
-            'a[href*="/p/"], a[href*="/reel/"]',
-            (anchors) => anchors.length
-          );
-          if (i > 0 && currentLinkCount === prevLinkCount) {
-            stagnantScrolls += 1;
-            if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
-          } else {
-            stagnantScrolls = 0;
-          }
-          prevLinkCount = currentLinkCount;
+      let prevLinkCount = 0;
+      let stagnantScrolls = 0;
+      const maxFallbackIterations = monthRange
+        ? MAX_MONTH_SCROLL_ITERATIONS
+        : MAX_RECENT_SCROLL_ITERATIONS;
 
-          await scrollProfileGrid(page);
-          await page.waitForTimeout(SCROLL_WAIT_MS);
+      for (let i = 0; i < maxFallbackIterations; i++) {
+        await assertNoLoginWall(page, "melakukan scroll fallback");
+        const currentLinkCount = await page.$$eval(
+          'a[href*="/p/"], a[href*="/reel/"]',
+          (anchors) => anchors.length
+        );
+        if (!monthRange && currentLinkCount >= limit) {
+          break;
         }
+        if (i > 0 && currentLinkCount === prevLinkCount) {
+          stagnantScrolls += 1;
+          if (stagnantScrolls >= MAX_STAGNANT_SCROLLS) break;
+        } else {
+          stagnantScrolls = 0;
+        }
+        prevLinkCount = currentLinkCount;
+
+        await scrollProfileGrid(page);
+        await waitForScrollPagination(page, pendingResponseTasks);
       }
 
       const postLinks = await page.$$eval(

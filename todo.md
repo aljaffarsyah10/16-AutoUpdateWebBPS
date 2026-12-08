@@ -20,40 +20,41 @@ Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dike
 ### Rencana Detail Pekerjaan
 
 #### 0A.1 Pengujian Terlebih Dahulu (Test-First)
-- [ ] **Buat unit test pagination mode `recent` hingga limit 50**
+- [x] **Buat unit test pagination mode `recent` hingga limit 50**
   - Uji helper/alur scroll mode `recent` agar tidak berhenti di ~10–12 post awal dan tidak membatasi `limit` ke `30` saat `ig_fetch_limit` bernilai `50`.
-- [ ] **Buat unit test sinkronisasi parsing response asinkron & kondisi berhenti mode `month`**
+- [x] **Buat unit test sinkronisasi parsing response asinkron & kondisi berhenti mode `month`**
   - Uji bahwa loop scroll menunggu seluruh response GraphQL/API yang sedang diproses selesai sebelum mengevaluasi kondisi berhenti, serta tidak berhenti prematur oleh *pinned post* atau urutan node non-kronologis.
-- [ ] **Buat test `GET /api/instagram/posts` dengan `limit` > 50 / pagination**
+- [x] **Buat test `GET /api/instagram/posts` dengan `limit` > 50 / pagination**
   - Uji bahwa endpoint dapat mengembalikan lebih dari 50 post saat diminta UI untuk kebutuhan hasil bulk 1 bulan atau setting 50.
 
 #### 0A.2 Perbaikan Scraper Mode `recent` (`src/lib/adapters/ig-fetcher.ts`)
-- [ ] **Hapus batas keras `Math.min(options.limit, 30)`**
+- [x] **Hapus batas keras `Math.min(options.limit, 30)`**
   - Gunakan `Math.max(1, Math.min(options.limit, 50))` (atau sesuai batas maksimal Settings) pada `PlaywrightIgFetcher.fetchRecentPosts()`.
-- [ ] **Tambahkan loop scroll untuk mode `recent` (jalur API interception & DOM fallback)**
+- [x] **Tambahkan loop scroll untuk mode `recent` (jalur API interception & DOM fallback)**
   - Saat `!monthRange` dan `interceptedPosts.length < limit`, lakukan scroll bertahap hingga `interceptedPosts.length >= limit`, mencapai `MAX_STAGNANT_SCROLLS`, atau terkena login wall.
   - Terapkan hal yang sama pada jalur fallback DOM scraping (`postLinks.length < limit`) sebelum melakukan `postLinks.slice(0, limit)`.
 
 #### 0A.3 Perbaikan Scraper Mode `month` / Download Sebulan (`src/lib/adapters/ig-fetcher.ts`)
-- [ ] **Sinkronkan `page.on("response")` dengan loop scroll**
+- [x] **Sinkronkan `page.on("response")` dengan loop scroll**
   - Simpan daftar promise dari handler `page.on("response")` (`pendingResponses`) dan tunggu (`Promise.allSettled`) setelah setiap aksi scroll + tunggu response jaringan (`waitForResponse` untuk `graphql/query` atau `/api/v1/` dengan fallback timeout), agar `interceptedPosts` sudah ter-update sebelum evaluasi stop condition.
-- [ ] **Perbaiki kondisi berhenti scroll bulanan (`shouldStopMonthScroll`)**
+- [x] **Perbaiki kondisi berhenti scroll bulanan (`shouldStopMonthScroll`)**
   - Hapus pengecekan `interceptedPosts.slice(3).filter(...) >= 3` yang rentan berhenti prematur pada array tidak terurut; andalkan evaluasi `newBatchPosts` yang masuk setelah scroll atau batch kronologis terbaru di bagian bawah feed.
-- [ ] **Perkuat mekanisme scroll & diagnostik pagination terhenti**
+- [x] **Perkuat mekanisme scroll & diagnostik pagination terhenti**
   - Kombinasikan `scrollIntoView`, `window.scrollTo`, dan `page.mouse.wheel(0, 1200)` agar memicu IntersectionObserver / lazy-load Instagram dengan lebih andal.
   - Catat alasan berhenti (`stopReason`, ada/tidaknya `ig_session_cookie`, total scroll, jumlah post ter-intercept) ke `IgFetchDiagnostics` agar jika Instagram memutus pagination di ~12 post karena sesi belum login, pesan error/log di UI langsung menjelaskan penyebabnya.
 
 #### 0A.4 Sinkronisasi Service, API & UI (`/instagram`)
-- [ ] **Tampilkan diagnostik detail `IgSyncService` (`src/lib/services/ig-sync.service.ts`)**
+- [x] **Tampilkan diagnostik detail `IgSyncService` (`src/lib/services/ig-sync.service.ts`)**
   - Sertakan `stopReason` dan status ketersediaan `ig_session_cookie` pada pesan `ActivityLog` / ringkasan sync ketika jumlah post ter-intercept lebih sedikit dari `limit` atau `0` post cocok untuk bulan target.
-- [ ] **Dukung tampilan >50 konten di `/api/instagram/posts` & `/instagram` (`src/app/instagram/page.tsx`)**
+- [x] **Dukung tampilan >50 konten di `/api/instagram/posts` & `/instagram` (`src/app/instagram/page.tsx`)**
   - Tingkatkan batas maksimum/pagination di `GET /api/instagram/posts` dan `fetchPosts()` (mis. dukung `limit=100` atau `page`/`limit` selector) agar seluruh konten hasil download 50 terbaru maupun 1 bulan penuh terlihat di UI.
-- [ ] **Perbaiki default `selectedMonth` ke zona waktu WITA (`UTC+8`) di `src/app/instagram/page.tsx`**
+- [x] **Perbaiki default `selectedMonth` ke zona waktu WITA (`UTC+8`) di `src/app/instagram/page.tsx`**
   - Hitung default `YYYY-MM` berdasarkan offset `Asia/Makassar (UTC+8)` agar konsisten dengan `month-filter.ts`.
 
 #### 0A.5 Verifikasi Akhir
-- [ ] **Jalankan unit & integration test serta uji sync langsung**
-  - Jalankan `npm test` setelah perbaikan dan uji skenario: (a) setting `ig_fetch_limit = 50` mode `Terbaru`, dan (b) mode `Per Bulan` pada bulan berjalan & bulan sebelumnya.
+- [x] **Jalankan unit & integration test** (`npm test` & `npm run typecheck`)
+- [ ] **Uji sync langsung di browser/runtime terhadap akun IG target**
+  - Uji skenario: (a) setting `ig_fetch_limit = 50` mode `Terbaru`, dan (b) mode `Per Bulan` pada bulan berjalan & bulan sebelumnya (pastikan `ig_session_cookie` aktif di Settings jika akun/pagination IG dibatasi).
 
 ---
 

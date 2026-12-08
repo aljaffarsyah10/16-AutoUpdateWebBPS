@@ -12,10 +12,21 @@ export const IgFetchedPostSchema = z.object({
 
 export type IgFetchedPost = z.infer<typeof IgFetchedPostSchema>;
 
+export type IgFetchStopReason =
+  | "REACHED_LIMIT"
+  | "PAST_MONTH_START"
+  | "STAGNANT_SCROLL"
+  | "MAX_ITERATIONS"
+  | "LOGIN_WALL"
+  | "COMPLETED";
+
 export interface IgFetchDiagnostics {
   totalInterceptedCount: number;
   oldestFetchedAt: Date | null;
   newestFetchedAt: Date | null;
+  stopReason?: IgFetchStopReason;
+  hasSessionCookie?: boolean;
+  scrollIterations?: number;
 }
 
 export interface IgFetchOptions {

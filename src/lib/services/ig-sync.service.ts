@@ -303,11 +303,25 @@ export class IgSyncService {
       const newestFetchedAt = newestDate ? newestDate.toISOString() : null;
 
       const modeLabel = mode === "month" && month ? ` (${month})` : "";
+      const stopReason = adapterDiag?.stopReason;
+      const hasSessionCookie =
+        adapterDiag?.hasSessionCookie ?? Boolean(sessionCookie);
+      const scrollIterations = adapterDiag?.scrollIterations ?? 0;
+      const mayNeedCookie =
+        !hasSessionCookie &&
+        (stopReason === "STAGNANT_SCROLL" ||
+          stopReason === "LOGIN_WALL" ||
+          stopReason === "MAX_ITERATIONS");
+      const cookieHint = mayNeedCookie
+        ? " ig_session_cookie belum diisi di Settings sehingga pagination Instagram dapat berhenti lebih awal."
+        : "";
+      const stopReasonNote = stopReason ? ` [${stopReason}]` : "";
+
       let message: string;
       if (discoveredCount === 0) {
         if (mode === "month" && month) {
           if (totalInterceptedCount === 0) {
-            message = `Sync @${username}${modeLabel}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept). Periksa koneksi atau ig_session_cookie di Settings.`;
+            message = `Sync @${username}${modeLabel}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept).${stopReasonNote} Periksa koneksi atau ig_session_cookie di Settings.`;
           } else {
             const oldestStr = oldestDate
               ? oldestDate.toISOString().slice(0, 10)
@@ -315,13 +329,20 @@ export class IgSyncService {
             const newestStr = newestDate
               ? newestDate.toISOString().slice(0, 10)
               : "?";
-            message = `Sync @${username} (${month}): 0 post ditemukan pada bulan ${month} (${totalInterceptedCount} post ter-intercept berada di rentang ${oldestStr} s.d. ${newestStr}).`;
+            message = `Sync @${username} (${month}): 0 post ditemukan pada bulan ${month} (${totalInterceptedCount} post ter-intercept berada di rentang ${oldestStr} s.d. ${newestStr}).${stopReasonNote}${cookieHint}`;
           }
         } else {
-          message = `Sync @${username}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept).`;
+          message = `Sync @${username}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept).${stopReasonNote}${cookieHint}`;
         }
       } else {
-        message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.`;
+        const partialRecentNote =
+          mode === "recent" &&
+          discoveredCount < limit &&
+          stopReason &&
+          stopReason !== "REACHED_LIMIT"
+            ? ` (terambil ${discoveredCount}/${limit}${stopReasonNote}${cookieHint})`
+            : "";
+        message = `Sync @${username}${modeLabel}: ${downloadedCount} diunduh, ${skippedCount} dilewati, ${failedCount} gagal.${partialRecentNote}`;
       }
 
       await this.db.activityLog.create({
@@ -335,6 +356,7 @@ export class IgSyncService {
             mode,
             month: month ?? null,
             force,
+            limit,
             totalInterceptedCount,
             filteredOutCount: totalInterceptedCount - posts.length,
             oldestFetchedAt,
@@ -343,6 +365,9 @@ export class IgSyncService {
             downloadedCount,
             skippedCount,
             failedCount,
+            stopReason: stopReason ?? null,
+            hasSessionCookie,
+            scrollIterations,
           }),
         },
       });

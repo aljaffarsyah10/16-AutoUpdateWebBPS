@@ -60,6 +60,13 @@ export function formatWitaDateKey(date: Date): string {
   return `${year}${month}${day}`;
 }
 
+export function getCurrentWitaMonth(date: Date = new Date()): string {
+  const witaDate = new Date(date.getTime() + WITA_OFFSET_MS);
+  const year = witaDate.getUTCFullYear();
+  const month = String(witaDate.getUTCMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
 export const IgSyncRequestSchema = z
   .object({
     mode: z.enum(["recent", "month"]).optional(),

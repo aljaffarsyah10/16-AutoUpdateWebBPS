@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWitaMonth } from "@/lib/services/month-filter";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
@@ -106,7 +107,7 @@ export default function InstagramPage() {
 
   const fetchPosts = useCallback(async () => {
     try {
-      const response = await fetch("/api/instagram/posts", {
+      const response = await fetch("/api/instagram/posts?limit=200", {
         cache: "no-store",
       });
 
@@ -146,7 +147,7 @@ export default function InstagramPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setSelectedMonth((prev) => prev || new Date().toISOString().slice(0, 7));
+      setSelectedMonth((prev) => prev || getCurrentWitaMonth());
       void fetchPosts();
     }, 0);
 

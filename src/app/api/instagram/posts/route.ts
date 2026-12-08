@@ -11,6 +11,13 @@ const VALID_FETCH_STATUSES: IgFetchStatus[] = [
   "FAILED_DOWNLOAD",
 ];
 
+export function parsePostsQueryLimit(rawLimit: string | null): number {
+  if (!rawLimit) return 100;
+  const parsed = Number(rawLimit);
+  if (!Number.isFinite(parsed) || parsed < 1) return 100;
+  return Math.max(1, Math.min(Math.floor(parsed), 200));
+}
+
 export async function GET(request: Request) {
   const auth = await requireAuth();
   if (auth.errorResponse) return auth.errorResponse;
@@ -19,10 +26,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const statusParam = url.searchParams.get("status");
     const queryParam = url.searchParams.get("q")?.trim();
-    const limitParam = Number(url.searchParams.get("limit") || "50");
-    const take = Number.isFinite(limitParam)
-      ? Math.max(1, Math.min(limitParam, 100))
-      : 50;
+    const take = parsePostsQueryLimit(url.searchParams.get("limit"));
 
     const statusFilter =
       statusParam && VALID_FETCH_STATUSES.includes(statusParam as IgFetchStatus)
