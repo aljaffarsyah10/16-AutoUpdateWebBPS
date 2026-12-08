@@ -551,6 +551,8 @@ export class PlaywrightBpsUploadAdapter implements IBpsUploadAdapter {
           (await contentInput.count()) === 0 ||
           (await fileInput.count()) === 0
         ) {
+          // Clear potentially stale session state so next attempt performs fresh login
+          await clearBpsSession();
           const screenshot = await saveErrorScreenshot(page, validated.data.jobId);
           return {
             success: false,

@@ -73,6 +73,7 @@ export interface BpsPublishJobItem {
   bpsPostId: string | null;
   bpsPublishedUrl: string | null;
   errorMessage: string | null;
+  errorScreenshotPath?: string | null;
   createdAt: string;
   updatedAt: string;
   igPost: {

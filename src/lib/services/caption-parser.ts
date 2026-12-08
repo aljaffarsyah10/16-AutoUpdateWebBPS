@@ -104,3 +104,51 @@ export function parseCaption(
     tags,
   };
 }
+
+export type InferredBpsCategory =
+  | "Siaran Pers"
+  | "Sensus dan Survey"
+  | "Statistik Lain";
+
+/**
+ * Infers the Web BPS `jenis_kegiatan` option from raw caption text.
+ */
+export function inferBpsCategory(
+  captionRaw: string,
+  fallback: string = "Statistik Lain"
+): InferredBpsCategory {
+  const lower = captionRaw.toLowerCase();
+
+  if (
+    lower.includes("siaran pers") ||
+    lower.includes("berita resmi statistik") ||
+    lower.includes("inflasi") ||
+    lower.includes("indeks harga konsumen") ||
+    lower.includes("nilai tukar petani") ||
+    lower.includes("pertumbuhan ekonomi") ||
+    /\bbrs\b/.test(lower)
+  ) {
+    return "Siaran Pers";
+  }
+
+  if (
+    lower.includes("sensus") ||
+    lower.includes("survei") ||
+    lower.includes("survey") ||
+    lower.includes("sakernas") ||
+    lower.includes("susenas") ||
+    lower.includes("pendataan")
+  ) {
+    return "Sensus dan Survey";
+  }
+
+  if (
+    fallback === "Siaran Pers" ||
+    fallback === "Sensus dan Survey" ||
+    fallback === "Statistik Lain"
+  ) {
+    return fallback;
+  }
+
+  return "Statistik Lain";
+}

@@ -8,7 +8,7 @@ import type {
 } from "@/lib/adapters/types";
 import { PlaywrightIgFetcher } from "@/lib/adapters/ig-fetcher";
 import { processImageToJpg } from "@/lib/services/image-processor";
-import { parseCaption } from "@/lib/services/caption-parser";
+import { inferBpsCategory, parseCaption } from "@/lib/services/caption-parser";
 import {
   formatUtcDateKey,
   formatWitaDateKey,
@@ -771,12 +771,7 @@ export class IgSyncService {
       "bps_default_category",
       "Statistik Lain"
     );
-    const defaultCategory =
-      defaultCategoryRaw === "Siaran Pers" ||
-      defaultCategoryRaw === "Sensus dan Survey" ||
-      defaultCategoryRaw === "Statistik Lain"
-        ? defaultCategoryRaw
-        : "Statistik Lain";
+    const category = inferBpsCategory(captionRaw, defaultCategoryRaw);
     const autoCleanHashtags = await this.settings.getSettingBoolean(
       "auto_clean_hashtags",
       true
@@ -792,7 +787,7 @@ export class IgSyncService {
         editedTitle: parsed.title,
         editedContent: parsed.content,
         tags: parsed.tags || null,
-        category: defaultCategory,
+        category,
         uploadStatus:
           publishMode === "FULL_AUTO"
             ? "QUEUED_FOR_UPLOAD"

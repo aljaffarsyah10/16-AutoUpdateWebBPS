@@ -119,3 +119,49 @@ Referensi struktur DOM halaman target diambil dari [`note.md`](note.md).
 - [ ] **Uji coba End-to-End ke Web BPS (`staging` / draft test)**
   - Jalankan 1 job dari `/upload-queue` (mode `Semi-Auto`) ke `https://web-be.apps.bps.go.id/berita/create`.
   - Verifikasi berita + gambar `.jpg` berhasil tersimpan di Web BPS, `BpsPublishJob` berubah menjadi `PUBLISHED`, dan tercatat di `ActivityLog`.
+
+---
+
+## 6. Perbaikan & Fitur Lanjutan Upload (Per Konten vs Upload Sekaligus)
+
+Temuan lanjutan dari kondisi `/upload-queue` (`src/app/upload-queue/page.tsx`) dan worker `BpsQueueService` agar proses push ke `https://web-be.apps.bps.go.id/berita/create` lebih fleksibel dan aman:
+
+### 6.1 Pilihan Upload Per Konten vs Upload Sekaligus (Bulk Upload)
+- [x] **Tambahkan tombol aksi langsung "Upload Sekarang" per konten di tabel `/upload-queue`**
+  - Pada setiap baris berstatus `READY_FOR_REVIEW` / `FAILED_UPLOAD`, sediakan tombol **"Upload"** langsung di kolom Aksi agar operator bisa mengirim 1 konten spesifik ke Web BPS tanpa harus membuka drawer *"Tinjau & edit"* terlebih dahulu.
+  - Sediakan mode eksekusi **single-item upload** (`POST /api/upload-queue/[id]/upload-now`) atau approve-only agar operator bisa memilih antara *"Upload 1 konten ini saja"* vs *"Masukkan ke antrean batch"*.
+
+- [x] **Tambahkan seleksi multi-konten & tombol "Upload Terpilih" / "Upload Semua Siap"**
+  - Tambahkan checkbox seleksi per baris + **"Pilih Semua"** di tabel `/upload-queue` (untuk status `READY_FOR_REVIEW` dan `FAILED_UPLOAD`).
+  - Tambahkan tombol **"Upload Terpilih"** dan **"Upload Semua Siap"** beserta dialog konfirmasi yang menampilkan jumlah konten yang akan dikirim ke Web BPS.
+  - Buat endpoint `POST /api/upload-queue/bulk-upload` (menerima `ids?: string[]` atau `mode: "selected" | "all_ready"`, serta opsi `autoTranslateMissing?: boolean` dan `overrideCategory?: "Siaran Pers" | "Sensus dan Survey" | "Statistik Lain"`) untuk memproses antrean secara berurutan (sequential).
+
+- [x] **Tambahkan tombol "Proses Antrean Tertahan" & opsi "Batalkan Antrean"**
+  - Sediakan tombol **"Jalankan Antrean"** (`POST /api/upload-queue/process`) di header `/upload-queue` apabila terdapat job berstatus `QUEUED_FOR_UPLOAD` yang belum diproses (misalnya setelah server restart).
+  - Sediakan aksi **"Kembalikan ke Draf"** (`POST /api/upload-queue/[id]/cancel`) untuk membatalkan job yang masih berstatus `QUEUED_FOR_UPLOAD` sebelum sempat diunggah.
+
+### 6.2 Auto-Translate Batch, Normalisasi Kategori & Pre-Flight Check
+- [x] **Dukungan Auto-Translate otomatis (`ID → EN`) saat Upload Sekaligus**
+  - Saat melakukan *Upload Terpilih / Upload Semua*, tambahkan opsi untuk otomatis menerjemahkan `editedTitle` & `editedContent` ke `editedTitleEn` & `editedContentEn` bagi konten yang kolom English-nya masih kosong sebelum dikirim ke Web BPS (serta tampilkan indikator status terjemahan `ID+EN` / `ID saja` di tabel `/upload-queue`).
+
+- [x] **Normalisasi data kategori lama & deteksi otomatis Jenis Kegiatan**
+  - Record lama `BpsPublishJob` di database yang masih bernilai `"Berita"`, `"Kegiatan"`, `"Infografis"`, atau `"Pengumuman"` masih tampil di tabel `/upload-queue`; lakukan normalisasi tampilan/data ke `"Siaran Pers"`, `"Sensus dan Survey"`, atau `"Statistik Lain"`, serta tambahkan opsi **Ubah Jenis Kegiatan Massal** sebelum upload sekaligus.
+  - Tambahkan heuristik ringan di `caption-parser.ts` (mis. deteksi kata `"siaran pers"` / `"inflasi"` → `"Siaran Pers"`, `"sensus"` / `"survei"` → `"Sensus dan Survey"`).
+
+- [x] **Pre-flight check sebelum Upload Sekaligus dimulai**
+  - Sebelum memulai batch upload, periksa: (a) file `.jpg` fisik benar-benar ada di disk dan `<= 150 KB`, (b) kredensial/session Web BPS tersedia, dan (c) tampilkan daftar item yang tidak lolos validasi agar operator bisa memperbaikinya dulu.
+
+### 6.3 Monitoring Progres Batch, Error Screenshot & Keandalan Worker
+- [x] **Auto-polling progres & indikator batch berjalan di `/upload-queue`**
+  - Saat `queueRunning === true`, lakukan polling otomatis berkala di `/upload-queue` dan tampilkan banner progres real-time (mis. *"Sedang mengunggah 3 dari 10 berita ke Web BPS..."*) beserta jumlah sukses dan gagal.
+
+- [x] **Tampilkan preview `errorScreenshotPath` langsung di `/upload-queue` & `ArticleCuratorDrawer`**
+  - Saat job berstatus `FAILED_UPLOAD` atau `NEEDS_MANUAL_ACTION`, tampilkan tautan/modal preview screenshot error dari `/api/logs/screenshots/[jobId]` langsung di halaman `/upload-queue` agar operator tidak perlu berpindah ke halaman `/logs`.
+
+- [x] **Tambahkan jeda antar-upload (*rate-limit delay*) & recovery session saat batch upload**
+  - Tambahkan jeda aman (mis. 2–5 detik) antar-item di `BpsQueueService.processQueue()` saat mengunggah banyak berita sekaligus agar tidak memicu rate-limit / error CSRF di server Web BPS.
+  - Jika di tengah batch terjadi session expired (`idle-timer` 900s / redirect ke login), bersihkan `storageState` lama dan lakukan re-login otomatis sebelum mencoba ulang item tersebut.
+
+### 6.4 Pengujian Fitur Upload Per Konten & Upload Sekaligus
+- [x] **Unit & integration test untuk `bulk-upload`, `upload-now`, dan `cancel` antrean**
+  - Uji validasi payload `bulk-upload`, urutan eksekusi sequential, pre-flight check file hilang, serta pembaruan status ke `PUBLISHED` / `FAILED_UPLOAD`.

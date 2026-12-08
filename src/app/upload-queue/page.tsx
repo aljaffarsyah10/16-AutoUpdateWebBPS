@@ -6,13 +6,25 @@ import {
   AlertCircle,
   ExternalLink,
   FileEdit,
+  Image as ImageIcon,
+  Layers,
+  Play,
   RefreshCw,
   RotateCcw,
+  Send,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import type { PipelineHealthStatus } from "@/components/layout/Topbar";
 import { PipelineStatusBadge } from "@/components/shared/PipelineStatusBadge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -28,8 +40,10 @@ import {
 } from "@/components/upload-queue/ArticleCuratorDrawer";
 import type { BpsUploadStatus } from "@/generated/prisma/enums";
 import {
+  BPS_ARTICLE_CATEGORIES,
   formatIndoDateTime,
   type ApiResponse,
+  type BpsArticleCategory,
   type BpsPublishJobItem,
 } from "@/lib/pipeline-types";
 import { cn } from "@/lib/utils";
@@ -77,6 +91,21 @@ export default function UploadQueuePage() {
   const [activeTab, setActiveTab] = useState<QueueTab>("ALL");
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [uploadingJobId, setUploadingJobId] = useState<string | null>(null);
+  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [bulkDialogMode, setBulkDialogMode] = useState<
+    "selected" | "all_ready" | null
+  >(null);
+  const [bulkAutoTranslate, setBulkAutoTranslate] = useState(true);
+  const [bulkOverrideCategory, setBulkOverrideCategory] = useState<
+    "" | BpsArticleCategory
+  >("");
+  const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+  const [isProcessingQueue, setIsProcessingQueue] = useState(false);
+  const [screenshotJob, setScreenshotJob] = useState<BpsPublishJobItem | null>(
+    null
+  );
   const [notice, setNotice] = useState<NoticeState | null>(null);
 
   const fetchQueue = useCallback(async () => {
@@ -137,6 +166,16 @@ export default function UploadQueuePage() {
       ),
     [jobs, queueRunning]
   );
+
+  useEffect(() => {
+    if (!hasActiveUploads) return;
+    const interval = window.setInterval(() => {
+      void fetchQueue();
+    }, 3000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [hasActiveUploads, fetchQueue]);
 
   useEffect(() => {
     if (!hasActiveUploads) return;
@@ -362,6 +401,207 @@ export default function UploadQueuePage() {
     }
   }
 
+  async function handleUploadNow(jobId: string) {
+    if (uploadingJobId) return;
+    setUploadingJobId(jobId);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/upload-queue/${jobId}/upload-now`, {
+        method: "POST",
+      });
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ message: string }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal memulai upload konten ke Web BPS.",
+        });
+        return;
+      }
+
+      setNotice({ tone: "success", message: payload.data.message });
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat memulai upload konten.",
+      });
+    } finally {
+      setUploadingJobId(null);
+    }
+  }
+
+  async function handleCancelQueued(jobId: string) {
+    if (cancellingJobId) return;
+    setCancellingJobId(jobId);
+    setNotice(null);
+
+    try {
+      const response = await fetch(`/api/upload-queue/${jobId}/cancel`, {
+        method: "POST",
+      });
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ message: string }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal membatalkan antrean konten.",
+        });
+        return;
+      }
+
+      setNotice({ tone: "info", message: payload.data.message });
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat membatalkan antrean.",
+      });
+    } finally {
+      setCancellingJobId(null);
+    }
+  }
+
+  async function handleProcessQueueNow() {
+    if (isProcessingQueue) return;
+    setIsProcessingQueue(true);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/upload-queue/process", {
+        method: "POST",
+      });
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ message: string }> | null;
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal menjalankan antrean upload.",
+        });
+        return;
+      }
+      setNotice({ tone: "info", message: payload.data.message });
+      await fetchQueue();
+    } finally {
+      setIsProcessingQueue(false);
+    }
+  }
+
+  async function handleConfirmBulkUpload() {
+    if (!bulkDialogMode || isBulkSubmitting) return;
+    setIsBulkSubmitting(true);
+    setNotice(null);
+
+    try {
+      const ids = Object.entries(selectedIds)
+        .filter(([, checked]) => checked)
+        .map(([id]) => id);
+
+      const response = await fetch("/api/upload-queue/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: bulkDialogMode,
+          ...(bulkDialogMode === "selected" ? { ids } : {}),
+          autoTranslateMissing: bulkAutoTranslate,
+          ...(bulkOverrideCategory
+            ? { overrideCategory: bulkOverrideCategory }
+            : {}),
+        }),
+      });
+
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const payload = (await response.json().catch(() => null)) as ApiResponse<{
+        message: string;
+        queuedCount: number;
+      }> | null;
+
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal memproses upload sekaligus ke Web BPS.",
+        });
+        return;
+      }
+
+      setNotice({ tone: "success", message: payload.data.message });
+      setSelectedIds({});
+      setBulkDialogMode(null);
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat memproses upload sekaligus.",
+      });
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  }
+
+  const selectableJobs = useMemo(
+    () =>
+      filteredJobs.filter(
+        (j) =>
+          j.uploadStatus === "READY_FOR_REVIEW" ||
+          j.uploadStatus === "FAILED_UPLOAD" ||
+          j.uploadStatus === "NEEDS_MANUAL_ACTION"
+      ),
+    [filteredJobs]
+  );
+
+  const selectedCount = useMemo(
+    () =>
+      selectableJobs.filter((j) => Boolean(selectedIds[j.id])).length,
+    [selectableJobs, selectedIds]
+  );
+
+  const allSelectableChecked =
+    selectableJobs.length > 0 && selectedCount === selectableJobs.length;
+
+  const readyOrFailedCount = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          j.uploadStatus === "READY_FOR_REVIEW" ||
+          j.uploadStatus === "FAILED_UPLOAD" ||
+          j.uploadStatus === "NEEDS_MANUAL_ACTION"
+      ).length,
+    [jobs]
+  );
+
   const pipelineStatus: PipelineHealthStatus = hasActiveUploads
     ? "running"
     : tabCounts.FAILED > 0
@@ -406,10 +646,64 @@ export default function UploadQueuePage() {
               })}
             </div>
 
-            <p className="text-xs text-muted-foreground tabular-nums">
-              Menampilkan {filteredJobs.length} dari {jobs.length} antrean
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {tabCounts.QUEUED > 0 && !queueRunning && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isProcessingQueue}
+                  onClick={() => void handleProcessQueueNow()}
+                  className="gap-1.5"
+                >
+                  <Play className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{isProcessingQueue ? "Memulai..." : "Jalankan Antrean"}</span>
+                </Button>
+              )}
+              {selectedCount > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setBulkDialogMode("selected")}
+                  className="gap-1.5 bg-[#005B96] text-white hover:bg-[#004a7a]"
+                >
+                  <Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Upload Terpilih ({selectedCount})</span>
+                </Button>
+              )}
+              {readyOrFailedCount > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setBulkDialogMode("all_ready")}
+                  className="gap-1.5"
+                >
+                  <Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Upload Semua Siap ({readyOrFailedCount})</span>
+                </Button>
+              )}
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {filteredJobs.length} / {jobs.length} antrean
+              </p>
+            </div>
           </div>
+
+          {hasActiveUploads && (
+            <div
+              role="status"
+              className="mt-3 flex items-center gap-2 rounded-lg border border-status-info-border bg-status-info-bg px-3 py-2 text-xs text-status-info"
+            >
+              <RefreshCw
+                className="h-3.5 w-3.5 animate-spin shrink-0"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>
+                Upload ke Web BPS sedang berjalan secara berurutan ({tabCounts.QUEUED} tersisa dalam antrean). Status diperbarui otomatis.
+              </span>
+            </div>
+          )}
 
           {notice && (
             <div
@@ -463,6 +757,25 @@ export default function UploadQueuePage() {
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-10 px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua konten siap upload"
+                      disabled={selectableJobs.length === 0}
+                      checked={allSelectableChecked}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const next: Record<string, boolean> = {};
+                        if (checked) {
+                          for (const j of selectableJobs) {
+                            next[j.id] = true;
+                          }
+                        }
+                        setSelectedIds(next);
+                      }}
+                      className="h-4 w-4 rounded border-border accent-primary"
+                    />
+                  </TableHead>
                   <TableHead className="px-4 py-3 text-xs font-medium text-muted-foreground">
                     Judul berita
                   </TableHead>
@@ -494,22 +807,63 @@ export default function UploadQueuePage() {
                   const canRetry =
                     job.uploadStatus === "FAILED_UPLOAD" ||
                     job.uploadStatus === "NEEDS_MANUAL_ACTION";
+                  const canUploadNow = job.uploadStatus === "READY_FOR_REVIEW";
+                  const canCancelQueue =
+                    job.uploadStatus === "QUEUED_FOR_UPLOAD";
+                  const isSelectable = canUploadNow || canRetry;
                   const isRetrying = retryingJobId === job.id;
+                  const isUploadingNow = uploadingJobId === job.id;
+                  const isCancelling = cancellingJobId === job.id;
+                  const hasEnglish = Boolean(
+                    job.editedTitleEn?.trim() && job.editedContentEn?.trim()
+                  );
+                  const displayCategory = (
+                    BPS_ARTICLE_CATEGORIES as readonly string[]
+                  ).includes(job.category)
+                    ? job.category
+                    : "Statistik Lain";
 
                   return (
                     <TableRow key={job.id}>
+                      <TableCell className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih ${job.editedTitle}`}
+                          disabled={!isSelectable}
+                          checked={Boolean(selectedIds[job.id])}
+                          onChange={(e) =>
+                            setSelectedIds((prev) => ({
+                              ...prev,
+                              [job.id]: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 rounded border-border accent-primary disabled:opacity-40"
+                        />
+                      </TableCell>
                       <TableCell className="max-w-xs px-4 py-3 whitespace-normal">
                         <div className="space-y-1">
                           <p className="line-clamp-2 text-sm font-medium text-foreground">
                             {job.editedTitle}
                           </p>
-                          <p className="font-mono text-xs text-muted-foreground">
-                            {job.igPost.shortcode}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {job.igPost.shortcode}
+                            </span>
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                hasEnglish
+                                  ? "bg-status-success-bg text-status-success"
+                                  : "bg-muted text-muted-foreground"
+                              )}
+                            >
+                              {hasEnglish ? "ID+EN" : "ID saja"}
+                            </span>
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell className="px-4 py-3 text-xs text-text-secondary">
-                        {job.category}
+                        {displayCategory}
                       </TableCell>
                       <TableCell className="px-4 py-3">
                         <span className="font-mono text-xs text-foreground">
@@ -544,6 +898,43 @@ export default function UploadQueuePage() {
                       </TableCell>
                       <TableCell className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          {canUploadNow && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isUploadingNow}
+                              onClick={() => void handleUploadNow(job.id)}
+                              className="gap-1.5 bg-[#005B96] text-white hover:bg-[#004a7a]"
+                            >
+                              <Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              <span>{isUploadingNow ? "Mengirim..." : "Upload"}</span>
+                            </Button>
+                          )}
+                          {canCancelQueue && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isCancelling}
+                              onClick={() => void handleCancelQueued(job.id)}
+                              className="gap-1.5"
+                            >
+                              <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              <span>{isCancelling ? "Membatalkan..." : "Batalkan"}</span>
+                            </Button>
+                          )}
+                          {canRetry && job.errorScreenshotPath && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setScreenshotJob(job)}
+                              className="gap-1 text-status-danger hover:text-status-danger"
+                            >
+                              <ImageIcon className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              <span>Error</span>
+                            </Button>
+                          )}
                           {canRetry && (
                             <Button
                               type="button"
@@ -596,6 +987,117 @@ export default function UploadQueuePage() {
         }}
         onSaveJob={handleSaveJob}
       />
+
+      {/* Bulk upload confirmation dialog */}
+      <Dialog
+        open={bulkDialogMode !== null}
+        onOpenChange={(open) => {
+          if (!open && !isBulkSubmitting) setBulkDialogMode(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {bulkDialogMode === "selected"
+                ? `Upload ${selectedCount} Konten Terpilih`
+                : `Upload Semua Konten Siap (${readyOrFailedCount})`}
+            </DialogTitle>
+            <DialogDescription>
+              Konten akan dicek kelengkapan file .jpg (&le; 150 KB), lalu dikirim berurutan ke Web BPS.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2 text-sm">
+            <label className="flex items-start gap-2.5">
+              <input
+                type="checkbox"
+                checked={bulkAutoTranslate}
+                onChange={(e) => setBulkAutoTranslate(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+              />
+              <span className="text-xs leading-relaxed text-foreground">
+                Terjemahkan otomatis ke English (ID &rarr; EN) untuk konten yang kolom English-nya masih kosong
+              </span>
+            </label>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bulk-override-category"
+                className="text-xs font-medium text-foreground"
+              >
+                Jenis Kegiatan Web BPS (Opsional: samakan semua)
+              </label>
+              <select
+                id="bulk-override-category"
+                value={bulkOverrideCategory}
+                onChange={(e) =>
+                  setBulkOverrideCategory(
+                    e.target.value as "" | BpsArticleCategory
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-xs text-foreground"
+              >
+                <option value="">Gunakan kategori masing-masing konten</option>
+                {BPS_ARTICLE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isBulkSubmitting}
+              onClick={() => setBulkDialogMode(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={isBulkSubmitting}
+              onClick={() => void handleConfirmBulkUpload()}
+              className="gap-1.5 bg-[#005B96] text-white hover:bg-[#004a7a]"
+            >
+              <Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>{isBulkSubmitting ? "Memproses..." : "Mulai Upload"}</span>
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Error screenshot preview dialog */}
+      <Dialog
+        open={screenshotJob !== null}
+        onOpenChange={(open) => {
+          if (!open) setScreenshotJob(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Screenshot Error Web BPS</DialogTitle>
+            <DialogDescription>
+              {screenshotJob?.editedTitle}
+            </DialogDescription>
+          </DialogHeader>
+          {screenshotJob && (
+            <div className="space-y-3">
+              {screenshotJob.errorMessage && (
+                <div className="rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger">
+                  {screenshotJob.errorMessage}
+                </div>
+              )}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`/api/logs/screenshots/${screenshotJob.id}`}
+                alt={`Error screenshot ${screenshotJob.editedTitle}`}
+                className="max-h-[60vh] w-full rounded-lg border border-border object-contain bg-muted"
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

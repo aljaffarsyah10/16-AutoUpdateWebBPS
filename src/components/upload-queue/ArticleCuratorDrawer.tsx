@@ -299,8 +299,18 @@ export function ArticleCuratorDrawer({
             )}
 
             {job.errorMessage && (
-              <div className="rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger">
-                {job.errorMessage}
+              <div className="space-y-2 rounded-lg border border-status-danger-border bg-status-danger-bg p-3 text-xs text-status-danger">
+                <p>{job.errorMessage}</p>
+                {job.errorScreenshotPath && (
+                  <a
+                    href={`/api/logs/screenshots/${job.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium underline"
+                  >
+                    Lihat screenshot error Web BPS
+                  </a>
+                )}
               </div>
             )}
 
