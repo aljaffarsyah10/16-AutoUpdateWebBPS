@@ -765,7 +765,7 @@ function normalizeSameSite(
   return undefined;
 }
 
-function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
+export function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
   const trimmed = rawCookie.trim();
   if (!trimmed) return [];
 
@@ -824,6 +824,16 @@ function parseSessionCookies(rawCookie: string): PlaywrightCookie[] {
   }
 
   const cookies: PlaywrightCookie[] = [];
+  if (!trimmed.includes("=") && !trimmed.includes(";")) {
+    cookies.push({
+      name: "sessionid",
+      value: trimmed,
+      domain: ".instagram.com",
+      path: "/",
+    });
+    return cookies;
+  }
+
   for (const part of trimmed.split(";")) {
     const segment = part.trim();
     if (!segment) continue;

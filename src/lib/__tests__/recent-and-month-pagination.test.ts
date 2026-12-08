@@ -10,6 +10,7 @@ import {
   computeFetchDiagnostics,
   detectIgLoginWall,
   isIgTimelineResponseUrl,
+  parseSessionCookies,
   resolveEffectiveFetchLimit,
   settlePendingResponseTasks,
   shouldContinueRecentScroll,
@@ -311,5 +312,18 @@ describe("0B.1: /api/graphql interception, non-blocking overlay & chronological 
       sorted.map((p) => p.shortcode),
       ["NEW", "MID", "OLD"]
     );
+  });
+
+  it("parses raw sessionid value without key= prefix as Instagram sessionid cookie", () => {
+    const rawOnly = parseSessionCookies("12345%3Aabc%3A1%3Axyz");
+    assert.equal(rawOnly.length, 1);
+    assert.equal(rawOnly[0].name, "sessionid");
+    assert.equal(rawOnly[0].value, "12345%3Aabc%3A1%3Axyz");
+    assert.equal(rawOnly[0].domain, ".instagram.com");
+
+    const headerStyle = parseSessionCookies("sessionid=abc; csrftoken=def");
+    assert.equal(headerStyle.length, 2);
+    assert.equal(headerStyle[0].name, "sessionid");
+    assert.equal(headerStyle[1].name, "csrftoken");
   });
 });
