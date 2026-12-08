@@ -9,18 +9,18 @@ Referensi struktur DOM halaman target diambil dari [`note.md`](note.md).
 
 ## Ringkasan Pemetaan Form Web BPS (`note.md`) vs Kondisi Kode Saat Ini
 
-| Field / Elemen di `web-be.apps.bps.go.id/berita/create` | Selector / Aturan di `note.md` | Kondisi Saat Ini di Aplikasi |
+| Field / Elemen di `web-be.apps.bps.go.id/berita/create` | Selector / Aturan di `note.md` | Status Implementasi Saat Ini |
 |---|---|---|
-| **Jenis Kegiatan** (`required`) | `select#jenis_kegiatan[name="jenis_kegiatan"]` — Opsi: `"Siaran Pers"`, `"Sensus dan Survey"`, `"Statistik Lain"` | `BpsPublishJob.category` masih default `"Berita"` (belum cocok dengan 3 opsi Web BPS) |
-| **Tanggal** (`required`) | `input#date[name="date"]` (`bootstrap-datepicker`) | Belum diisi di `PlaywrightBpsUploadAdapter` |
-| **Foto** (`required`) | `input#foto[name="foto"]` (`accept=".jpg,.jpeg,.gif,.png"`, **max-size: 150KB**, single file) | `image-processor.ts` sudah target `<= 149 KB`, tapi belum ada guard ukuran file tepat sebelum upload |
-| **Judul (Indonesia)** (`required`) | `input#judul_ind_get[name="judul_ind_get"]` (max 255 karakter, counter `#judul_counter_ind`) | `editedTitle` ada, tapi selector masih `input[name="title"]` |
-| **Rincian (Indonesia)** (`required`) | Editor **Quill.js** `#rincian_ind` + hidden input `#rincian_ind_get[name="rincian_ind_get"]` | `editedContent` ada, tapi selector masih `textarea[name="content"]` (tidak kompatibel dengan Quill) |
-| **Judul (English)** (`required`) | Tab `#nav-eng-tab` → `input#judul_eng_get[name="judul_eng_get"]` (max 255 karakter) | Belum ada field English di DB, payload, maupun UI `/upload-queue` |
-| **Rincian (English)** (`required`) | Tab `#nav-eng-tab` → Editor **Quill.js** `#rincian_eng` + hidden input `#rincian_eng_get[name="rincian_eng_get"]` | Belum ada field English di DB, payload, maupun UI `/upload-queue` |
-| **Tags** (Opsional) | `input#tags[name="tags"]` (max 100 karakter, dipisah koma `,`) | Hashtag sudah diekstrak `caption-parser.ts`, belum dipetakan ke `tags` |
-| **Tombol Submit** | `button#simpan` (`type="button"`, bukan `type="submit"`, ditangani `berita-create.js` + SweetAlert2) | Selector masih `button[type="submit"]` |
-| **CSRF & Session** | `input[name="csrf_test_name"]`, `#app-config`, `idle-timer` 900s, login/SSO BPS | Belum menyimpan `storageState`/cookies sehingga berisiko login ulang tiap job atau gagal SSO |
+| **Jenis Kegiatan** (`required`) | `select#jenis_kegiatan[name="jenis_kegiatan"]` — Opsi: `"Siaran Pers"`, `"Sensus dan Survey"`, `"Statistik Lain"` | Sudah diimplementasikan (default `"Statistik Lain"`, 3 opsi resmi di DB, payload, UI, dan adapter) |
+| **Tanggal** (`required`) | `input#date[name="date"]` (`bootstrap-datepicker`) | Sudah diimplementasikan (`newsDate` di DB/UI + pengisian `#date` di `PlaywrightBpsUploadAdapter`) |
+| **Foto** (`required`) | `input#foto[name="foto"]` (`accept=".jpg,.jpeg,.gif,.png"`, **max-size: 150KB**, single file) | Sudah diimplementasikan (`ensureUploadableJpgWithinLimit` auto-kompres ulang ke `<= 149 KB` sebelum `setInputFiles`) |
+| **Judul (Indonesia)** (`required`) | `input#judul_ind_get[name="judul_ind_get"]` (max 255 karakter, counter `#judul_counter_ind`) | Sudah diimplementasikan (limit 255 karakter + `#judul_ind_get`) |
+| **Rincian (Indonesia)** (`required`) | Editor **Quill.js** `#rincian_ind` + hidden input `#rincian_ind_get[name="rincian_ind_get"]` | Sudah diimplementasikan (isi `.ql-editor` + sinkron hidden input `#rincian_ind_get`) |
+| **Judul (English)** (`required`) | Tab `#nav-eng-tab` → `input#judul_eng_get[name="judul_eng_get"]` (max 255 karakter) | Sudah diimplementasikan (`editedTitleEn` di DB/UI + auto-translate `ID → EN` + `#judul_eng_get`) |
+| **Rincian (English)** (`required`) | Tab `#nav-eng-tab` → Editor **Quill.js** `#rincian_eng` + hidden input `#rincian_eng_get[name="rincian_eng_get"]` | Sudah diimplementasikan (`editedContentEn` di DB/UI + auto-translate `ID → EN` + `#rincian_eng`) |
+| **Tags** (Opsional) | `input#tags[name="tags"]` (max 100 karakter, dipisah koma `,`) | Sudah diimplementasikan (`caption-parser.ts` strip `#`, max 100 karakter + `#tags`) |
+| **Tombol Submit** | `button#simpan` (`type="button"`, bukan `type="submit"`, ditangani `berita-create.js` + SweetAlert2) | Sudah diimplementasikan (klik `#simpan` + verifikasi SweetAlert2 / `#ajax-alert-container` / redirect) |
+| **CSRF & Session** | `input[name="csrf_test_name"]`, `#app-config`, `idle-timer` 900s, login/SSO BPS | Sudah diimplementasikan (`storage/sessions/bps-storage-state.json` + `/api/settings/bps-session`; menunggu verifikasi live SSO) |
 
 ---
 
@@ -103,6 +103,8 @@ Referensi struktur DOM halaman target diambil dari [`note.md`](note.md).
 - [x] **Perbarui `BpsQueueService` (`src/lib/services/bps-queue.service.ts`)**
   - Teruskan field lengkap (`titleEn`, `contentEn`, `tags`, `publishedAt`/`newsDate`, `category`, `primaryImagePath`) ke `uploadPost()`.
   - Pastikan error validasi/selector/auth tidak memicu retry sia-sia (langsung `FAILED_UPLOAD` / `NEEDS_MANUAL_ACTION`), sedangkan error jaringan/timeout/5xx tetap memakai auto-retry exponential backoff yang sudah ada.
+- [x] **Implementasikan Auto-Retry Otomatis dengan Exponential Backoff (`BpsQueueService`)** *(dipindahkan dari Tahap 1)*
+  - `BpsQueueService` (`src/lib/services/bps-queue.service.ts`) menangani retry otomatis (`MAX_RETRIES = 3`) untuk error jaringan/timeout/5xx sebelum menandai gagal permanen (`FAILED_UPLOAD`).
 
 ---
 

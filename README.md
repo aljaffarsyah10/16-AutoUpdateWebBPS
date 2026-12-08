@@ -228,4 +228,4 @@ Apabila `PlaywrightBpsUploadAdapter` mendeteksi CAPTCHA, 2FA/OTP, atau selector 
 
 ## 7. Status Pengembangan & Rencana Perbaikan
 
-Daftar bug yang ditemukan serta rencana pengembangan lanjutan (seperti perbaikan `ig_video_handling`, injeksi `ig_session_cookie`, startup hook scheduler, integrasi selector portal Web BPS asli, RBAC, dan notifikasi webhook) terdokumentasi di [`todo.md`](todo.md).
+Daftar bug yang ditemukan serta rencana pengembangan lanjutan terdokumentasi di [`todo-tahap1.md`](todo-tahap1.md) (Tahap 1, keamanan & operasional) dan [`todo-tahap2.md`](todo-tahap2.md) (Tahap 2 auto-upload Web BPS).

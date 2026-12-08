@@ -1,6 +1,7 @@
-# Todo Perbaikan & Pengembangan Web BPS Sitaro Sync
+# Todo Tahap 1 — Pengambilan Konten Instagram, Keamanan & Operasional
 
-Daftar rencana perbaikan, bug yang ditemukan, dan fitur lanjutan yang perlu dikerjakan pada aplikasi ini (belum dieksekusi).
+Daftar pekerjaan **Tahap 1** (scraper/downloader Instagram, manajemen file lokal, keamanan/RBAC, operasional, dan pengujian umum).
+Untuk pekerjaan **Tahap 2** (kurasi bilingual, antrean, dan auto-upload ke portal Web BPS `web-be.apps.bps.go.id/berita/create`), lihat [`todo-tahap2.md`](todo-tahap2.md).
 
 ---
 
@@ -186,15 +187,8 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
 
 ## 4. Tahap 2 — Kurasi & Auto-Upload Web BPS
 
-- [ ] **Sesuaikan `PlaywrightBpsUploadAdapter` dengan Portal Admin Web BPS Asli**
-  - Saat ini `src/lib/adapters/bps-uploader.ts` masih memakai selector HTML generik (`input[name="title"]`, `textarea[name="content"]`, dll.) dan langsung menganggap upload sukses setelah klik tombol submit tanpa memverifikasi hasil publish (pesan sukses / validasi error / URL berita terbit).
-  - Tambahkan verifikasi status publish yang akurat serta konfigurasi selector/URL halaman tambah berita jika diperlukan.
-- [ ] **Simpan & Gunakan Ulang Session/Cookies Login Web BPS**
-  - `PlaywrightBpsUploadAdapter` saat ini membuka `newContext()` baru dan login ulang untuk setiap item upload. Simpan `storageState`/cookies agar tidak login berulang kali pada setiap job.
-- [ ] **Dukungan Multi-Gambar (Carousel) saat Upload ke Web BPS**
-  - `PlaywrightBpsUploadAdapter` dan `ApiBpsUploadAdapter` saat ini hanya mengunggah `primaryImagePath` dan mengabaikan `additionalImagePaths`.
-- [x] **Implementasikan Auto-Retry Otomatis dengan Exponential Backoff**
-  - `BpsQueueService` (`src/lib/services/bps-queue.service.ts`) sudah memiliki `MAX_RETRIES = 3`, tetapi saat gagal status langsung diubah menjadi `FAILED_UPLOAD` sehingga tidak dicoba ulang otomatis. Tambahkan penjadwalan retry otomatis untuk error jaringan/timeout/5xx sebelum menandai gagal permanen.
+> Seluruh daftar pekerjaan Tahap 2 (pemetaan form `web-be.apps.bps.go.id/berita/create`, kurasi bilingual ID/EN, `storageState` session reuse, `PlaywrightBpsUploadAdapter`, dan auto-retry `BpsQueueService`) dipusatkan di [`todo-tahap2.md`](todo-tahap2.md).
+> *(Catatan: item lama "Dukungan Multi-Gambar (Carousel) saat Upload ke Web BPS" dihapus karena form `input#foto` di portal target hanya menerima 1 file foto dan UI kurasi sudah mendukung pemilihan 1 slide utama.)*
 
 ---
 
@@ -222,6 +216,7 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
 
 ## 7. Pengujian (Testing)
 
-- [ ] **Perluas Cakupan Unit & Integration Test**
-  - Test di `src/lib/__tests__/core.test.ts` saat ini baru mencakup `crypto`, `storage`, `caption-parser`, dan `image-processor`.
-  - Tambahkan test untuk `IgSyncService`, `BpsQueueService`, endpoint API utama, serta test E2E Playwright untuk alur login, kurasi, dan antrean upload.
+- [x] **Unit & Integration Test Inti (`src/lib/__tests__/`)**
+  - Sudah tersedia 11 file test (`101` test lolos) yang mencakup `crypto`, `storage`, `caption-parser`, `image-processor`, `IgSyncService`, `BpsQueueService`, `PlaywrightBpsUploadAdapter`, `ig-fetcher`, `auth` RBAC, `proxy`, dan `bulk-delete`.
+- [ ] **Tambahkan E2E Playwright Test untuk Alur UI**
+  - Tambahkan test E2E Playwright untuk alur login, sinkronisasi di `/instagram`, kurasi di `/upload-queue`, dan pengaturan di `/settings`.
