@@ -59,7 +59,7 @@ const DEFAULT_FORM: SettingsFormValues = {
   ig_target_username: "bps_sitaro",
   ig_fetch_limit: 10,
   ig_video_handling: "THUMBNAIL_ONLY",
-  jpg_max_size_kb: 2048,
+  jpg_max_size_kb: 149,
   publish_mode: "SEMI_AUTO",
   auto_clean_hashtags: true,
   bps_default_category: "Berita",
@@ -408,13 +408,13 @@ export default function SettingsPage() {
               <Input
                 id="jpg_max_size_kb"
                 type="number"
-                min={100}
+                min={50}
                 max={10240}
                 value={form.jpg_max_size_kb}
                 onChange={(e) =>
                   setForm((prev) => ({
                     ...prev,
-                    jpg_max_size_kb: Number(e.target.value) || 2048,
+                    jpg_max_size_kb: Number(e.target.value) || 149,
                   }))
                 }
                 disabled={isLoading}

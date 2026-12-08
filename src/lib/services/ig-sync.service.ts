@@ -363,9 +363,9 @@ export class IgSyncService {
     });
 
     try {
-      const maxSizeKb = await this.settings.getSettingNumber(
-        "jpg_max_size_kb",
-        2048
+      const maxSizeKb = Math.min(
+        await this.settings.getSettingNumber("jpg_max_size_kb", 149),
+        149
       );
 
       // Clean previous partial files if retrying
@@ -380,6 +380,7 @@ export class IgSyncService {
           publishedAt: fetched.publishedAt,
           shortcode: fetched.shortcode,
           slideIndex,
+          captionRaw: fetched.captionRaw,
           maxSizeKb,
         });
 

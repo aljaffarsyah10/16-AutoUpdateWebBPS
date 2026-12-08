@@ -41,7 +41,7 @@ async function main() {
       { key: "scheduler_enabled", value: "false", isEncrypted: false },
       { key: "scheduler_cron", value: "0 */6 * * *", isEncrypted: false },
       { key: "auto_clean_hashtags", value: "true", isEncrypted: false },
-      { key: "jpg_max_size_kb", value: "2048", isEncrypted: false },
+      { key: "jpg_max_size_kb", value: "149", isEncrypted: false },
     ];
 
     for (const setting of defaultSettings) {

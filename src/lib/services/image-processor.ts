@@ -7,6 +7,7 @@ export interface ProcessImageOptions {
   publishedAt: Date;
   shortcode: string;
   slideIndex: number;
+  captionRaw?: string;
   maxSizeKb?: number;
 }
 
@@ -30,7 +31,7 @@ function hasJpegMagicBytes(buffer: Buffer): boolean {
 
 /**
  * Converts any image buffer (WebP, PNG, HEIC, JPEG) to a validated `.jpg` file
- * on local storage with max width 1600px and adaptive quality <= maxSizeKb.
+ * on local storage with adaptive width & quality <= maxSizeKb (default < 150 KB).
  */
 export async function processImageToJpg(
   inputBuffer: Buffer,
@@ -40,17 +41,30 @@ export async function processImageToJpg(
     throw new Error("Input image buffer is empty.");
   }
 
-  const maxSizeBytes = (options.maxSizeKb ?? 2048) * 1024;
-  const qualitySteps = [88, 80, 72, 64, 55, 45];
+  const maxSizeBytes = (options.maxSizeKb ?? 149) * 1024;
+  const attempts: Array<{ width: number; quality: number }> = [
+    { width: 1600, quality: 85 },
+    { width: 1600, quality: 75 },
+    { width: 1600, quality: 62 },
+    { width: 1600, quality: 50 },
+    { width: 1200, quality: 60 },
+    { width: 1200, quality: 45 },
+    { width: 960, quality: 55 },
+    { width: 960, quality: 40 },
+    { width: 720, quality: 45 },
+    { width: 720, quality: 32 },
+    { width: 540, quality: 35 },
+    { width: 420, quality: 28 },
+  ];
 
   let outputBuffer: Buffer | null = null;
   let width = 0;
   let height = 0;
 
-  for (const quality of qualitySteps) {
+  for (const { width: targetWidth, quality } of attempts) {
     const pipeline = sharp(inputBuffer)
       .rotate()
-      .resize({ width: 1600, withoutEnlargement: true })
+      .resize({ width: targetWidth, withoutEnlargement: true })
       .flatten({ background: { r: 255, g: 255, b: 255 } })
       .jpeg({ quality, mozjpeg: true });
 
@@ -75,7 +89,8 @@ export async function processImageToJpg(
   const { fileName, relativePath } = buildIgJpgStoragePath(
     options.publishedAt,
     options.shortcode,
-    options.slideIndex
+    options.slideIndex,
+    options.captionRaw
   );
   const absolutePath = resolveStoragePath(relativePath);
 

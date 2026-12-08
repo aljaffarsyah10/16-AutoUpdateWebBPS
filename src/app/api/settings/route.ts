@@ -21,7 +21,7 @@ const SettingsUpdateSchema = z.object({
   jpg_max_size_kb: z.coerce
     .number()
     .int()
-    .min(100, "Ukuran minimal 100 KB.")
+    .min(50, "Ukuran minimal 50 KB.")
     .max(10240, "Ukuran maksimal 10240 KB."),
   publish_mode: z.enum(["SEMI_AUTO", "FULL_AUTO"]),
   auto_clean_hashtags: z.boolean(),
@@ -73,7 +73,7 @@ function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
         map.get("ig_video_handling") === "SKIP_VIDEO"
           ? "SKIP"
           : "THUMBNAIL_ONLY",
-      jpg_max_size_kb: Number(map.get("jpg_max_size_kb") || "2048") || 2048,
+      jpg_max_size_kb: Number(map.get("jpg_max_size_kb") || "149") || 149,
       publish_mode:
         map.get("publish_mode") === "FULL_AUTO" ? "FULL_AUTO" : "SEMI_AUTO",
       auto_clean_hashtags: map.get("auto_clean_hashtags") !== "false",

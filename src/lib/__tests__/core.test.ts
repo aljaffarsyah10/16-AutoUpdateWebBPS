@@ -80,6 +80,23 @@ describe("storage: resolveStoragePath & buildIgJpgStoragePath", () => {
       path.join("downloads", "2026-03", "20260315_C9xYz123_01.jpg")
     );
   });
+
+  it("builds DDMMYYYY_<namakegiatan>.jpg from first line of captionRaw", () => {
+    const publishedAt = new Date(Date.UTC(2026, 11, 8, 10, 0, 0));
+    const caption =
+      "📢 Rapat Koordinasi Sensus Ekonomi 2026! #BPSSitaro\n" +
+      "Dilaksanakan di Kantor BPS Kabupaten Kepulauan Sitaro.";
+
+    const slide1 = buildIgJpgStoragePath(publishedAt, "C9xYz123", 1, caption);
+    assert.equal(slide1.fileName, "08122026_rapat_koordinasi_sensus_ekonomi_2026.jpg");
+    assert.equal(
+      slide1.relativePath,
+      path.join("downloads", "2026-12", "08122026_rapat_koordinasi_sensus_ekonomi_2026.jpg")
+    );
+
+    const slide2 = buildIgJpgStoragePath(publishedAt, "C9xYz123", 2, caption);
+    assert.equal(slide2.fileName, "08122026_rapat_koordinasi_sensus_ekonomi_2026_02.jpg");
+  });
 });
 
 describe("caption-parser: parseCaption", () => {
@@ -141,6 +158,38 @@ describe("image-processor: processImageToJpg", () => {
       assert.equal(savedBuffer[0], 0xff);
       assert.equal(savedBuffer[1], 0xd8);
       assert.equal(savedBuffer[2], 0xff);
+    } finally {
+      await fs.rm(result.absolutePath, { force: true });
+    }
+  });
+
+  it("compresses a large noisy image below 150 KB by default", async () => {
+    const width = 1600;
+    const height = 1600;
+    const rawPixels = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < rawPixels.length; i++) {
+      rawPixels[i] = (i * 73 + (i >> 3) * 31) & 0xff;
+    }
+
+    const noisyPng = await sharp(rawPixels, {
+      raw: { width, height, channels: 3 },
+    })
+      .png()
+      .toBuffer();
+
+    const result = await processImageToJpg(noisyPng, {
+      publishedAt: new Date(Date.UTC(2026, 11, 8)),
+      shortcode: `NOISE_${Date.now()}`,
+      slideIndex: 1,
+      captionRaw: "Kegiatan Lapangan Sensus Pertanian\nDetail kegiatan.",
+    });
+
+    try {
+      assert.equal(result.fileName, "08122026_kegiatan_lapangan_sensus_pertanian.jpg");
+      assert.ok(
+        result.fileSize < 150 * 1024,
+        `Expected fileSize < 153600 bytes, got ${result.fileSize}`
+      );
     } finally {
       await fs.rm(result.absolutePath, { force: true });
     }

@@ -23,13 +23,44 @@ export function resolveStoragePath(relativePath: string): string {
 }
 
 /**
+ * Extracts and sanitizes the first non-empty line of an Instagram caption
+ * for safe filesystem naming (`namakegiatan`).
+ */
+export function slugifyCaptionFirstLine(
+  captionRaw: string,
+  maxLength = 60
+): string {
+  const normalized = captionRaw.replace(/\r\n/g, "\n").trim();
+  const firstLine =
+    normalized
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+
+  const cleaned = firstLine
+    .replace(/#[a-zA-Z0-9_\u00C0-\u024F]+/g, "")
+    .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s•\-–—]+/u, "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  if (!cleaned) return "";
+  if (cleaned.length <= maxLength) return cleaned;
+  return cleaned.slice(0, maxLength).replace(/_+$/g, "");
+}
+
+/**
  * Builds relative path and filename for downloaded Instagram JPG files:
- * `downloads/YYYY-MM/YYYYMMDD_<shortcode>_<slide_index>.jpg`
+ * - When `captionRaw` is provided: `downloads/YYYY-MM/DDMMYYYY_<namakegiatan>[_02].jpg`
+ * - Fallback when `captionRaw` is omitted/empty: `downloads/YYYY-MM/YYYYMMDD_<shortcode>_<slide_index>.jpg`
  */
 export function buildIgJpgStoragePath(
   publishedAt: Date,
   shortcode: string,
-  slideIndex: number
+  slideIndex: number,
+  captionRaw?: string
 ): { fileName: string; relativePath: string } {
   const year = publishedAt.getUTCFullYear();
   const month = String(publishedAt.getUTCMonth() + 1).padStart(2, "0");
@@ -37,7 +68,13 @@ export function buildIgJpgStoragePath(
   const safeShortcode = shortcode.replace(/[^a-zA-Z0-9_-]/g, "");
   const paddedSlide = String(slideIndex).padStart(2, "0");
 
-  const fileName = `${year}${month}${day}_${safeShortcode}_${paddedSlide}.jpg`;
+  const activitySlug = captionRaw ? slugifyCaptionFirstLine(captionRaw) : "";
+  const fileName = activitySlug
+    ? slideIndex > 1
+      ? `${day}${month}${year}_${activitySlug}_${paddedSlide}.jpg`
+      : `${day}${month}${year}_${activitySlug}.jpg`
+    : `${year}${month}${day}_${safeShortcode}_${paddedSlide}.jpg`;
+
   const relativePath = path.join("downloads", `${year}-${month}`, fileName);
 
   return { fileName, relativePath };
@@ -84,7 +121,8 @@ export async function findSameDateFilesInStorage(
 
   const monthDirRel = path.join("downloads", `${year}-${month}`);
   const monthDirAbs = resolveStoragePath(monthDirRel);
-  const datePrefix = `${year}${month}${day}_`;
+  const ymdPrefix = `${year}${month}${day}_`;
+  const dmyPrefix = `${day}${month}${year}_`;
 
   try {
     const entries = await fs.readdir(monthDirAbs, { withFileTypes: true });
@@ -92,7 +130,8 @@ export async function findSameDateFilesInStorage(
       .filter(
         (entry) =>
           entry.isFile() &&
-          entry.name.startsWith(datePrefix) &&
+          (entry.name.startsWith(ymdPrefix) ||
+            entry.name.startsWith(dmyPrefix)) &&
           entry.name.toLowerCase().endsWith(".jpg")
       )
       .map((entry) => path.join(monthDirRel, entry.name));
