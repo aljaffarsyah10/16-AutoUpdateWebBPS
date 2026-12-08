@@ -19,27 +19,27 @@ Untuk pekerjaan **Tahap 2** (kurasi bilingual, antrean, dan auto-upload ke porta
 ### Rencana Detail Pekerjaan
 
 #### 0B.1 Pengujian Terlebih Dahulu (Test-First)
-- [ ] **Buat unit test pencocokan URL API/GraphQL Instagram (`isIgTimelineResponseUrl`)**
+- [x] **Buat unit test pencocokan URL API/GraphQL Instagram (`isIgTimelineResponseUrl`)**
   - Uji bahwa URL `web_profile_info`, `graphql/query`, `/api/graphql`, dan `/api/v1/` semuanya terdeteksi sebagai payload timeline IG yang harus di-intercept dan ditunggu saat scroll.
-- [ ] **Buat unit test penanganan modal/overlay non-blocking vs login wall penuh**
+- [x] **Buat unit test penanganan modal/overlay non-blocking vs login wall penuh**
   - Uji bahwa halaman profil dengan post yang masih termuat tidak langsung gagal oleh teks footer/banner `"Log in"`, sementara redirect `/accounts/login/` atau form login penuh tetap terdeteksi sebagai `NEEDS_LOGIN_COOKIE`.
 
 #### 0B.2 Perbaikan Intersepsi & Scroll Pagination IG (`src/lib/adapters/ig-fetcher.ts`)
-- [ ] **Dukung `/api/graphql` pada `page.on("response")` dan `waitForScrollPagination()`**
+- [x] **Dukung `/api/graphql` pada `page.on("response")` dan `waitForScrollPagination()`**
   - Ekstrak helper `isIgTimelineResponseUrl(url)` agar seluruh varian endpoint pagination Instagram (`/graphql/query`, `/api/graphql`, `/api/v1/`, `web_profile_info`) ikut di-intercept dan ditunggu.
-- [ ] **Gabungkan SSR `<script type="application/json">` dan perkuat mekanisme scroll**
+- [x] **Gabungkan SSR `<script type="application/json">` dan perkuat mekanisme scroll**
   - Selalu cek & `mergePosts()` dari `script[type="application/json"]` setelah halaman profil dimuat (tidak hanya saat `interceptedPosts.length === 0`).
   - Pada `scrollProfileGrid()`, tambahkan upaya menutup modal popup opsional (`div[role="dialog"] button[aria-label="Close"]` / `Tutup`) bila menutupi viewport, lalu jalankan `scrollIntoView`, `window.scrollTo`, `page.keyboard.press("End")`, dan `page.mouse.wheel(0, 1400)`.
   - Pastikan logika `recent` dan `month` mengembalikan hasil terurut kronologis terbaru (`publishedAt` desc) saat memotong `slice(0, limit)` agar tidak ada post penting yang terpotong bila response datang tidak berurutan.
 
 #### 0B.3 Perbaikan Warning LCP `<Image>` (`src/app/instagram/page.tsx`)
-- [ ] **Tambahkan `loading="eager"` pada gambar *above the fold* di galeri `/instagram`**
+- [x] **Tambahkan `loading="eager"` pada gambar *above the fold* di galeri `/instagram`**
   - Pada `src/app/instagram/page.tsx` (`filteredPosts.map((post, index) => ...)`), set `loading={index < 8 ? "eager" : "lazy"}` pada `<Image>` kartu galeri agar gambar LCP di atas lipatan (*above the fold*) tidak memicu warning Next.js.
   - Cek juga `<Image>` di `src/components/instagram/CarouselPreviewModal.tsx`, `src/components/upload-queue/ArticleCuratorDrawer.tsx`, dan `src/app/logs/page.tsx` apakah ada gambar *above the fold* lain yang membutuhkan `loading="eager"`.
 
 #### 0B.4 Verifikasi
-- [ ] **Jalankan `npm run typecheck`, `npm test`, dan uji manual di browser**
-  - Pastikan seluruh test lolos, warning LCP hilang di terminal saat membuka `/instagram`, dan cek hasil `ActivityLog` / ringkasan sync untuk mode `Terbaru` (>10 konten) serta mode `Per Bulan`.
+- [x] **Jalankan `npm run typecheck` dan `npm test`**
+- [ ] **Uji manual di browser**: pastikan warning LCP hilang di terminal saat membuka `/instagram`, dan cek hasil `ActivityLog` / ringkasan sync untuk mode `Terbaru` (>10 konten) serta mode `Per Bulan`.
 
 ---
 

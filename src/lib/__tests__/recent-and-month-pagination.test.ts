@@ -8,10 +8,13 @@ import type {
 } from "@/lib/adapters/types";
 import {
   computeFetchDiagnostics,
+  detectIgLoginWall,
+  isIgTimelineResponseUrl,
   resolveEffectiveFetchLimit,
   settlePendingResponseTasks,
   shouldContinueRecentScroll,
   shouldStopMonthScroll,
+  sortPostsNewestFirst,
 } from "@/lib/adapters/ig-fetcher";
 import { IgSyncService } from "@/lib/services/ig-sync.service";
 import {
@@ -244,5 +247,68 @@ describe("0A.1: /api/instagram/posts limit > 50 & WITA month helper", () => {
     // 2026-11-30 16:30 UTC is 2026-12-01 00:30 WITA -> should be 2026-12
     const witaDec1 = new Date("2026-11-30T16:30:00.000Z");
     assert.equal(getCurrentWitaMonth(witaDec1), "2026-12");
+  });
+});
+
+describe("0B.1: /api/graphql interception, non-blocking overlay & chronological sort", () => {
+  it("matches web_profile_info, graphql/query, /api/graphql, and /api/v1/ URLs", () => {
+    assert.equal(
+      isIgTimelineResponseUrl(
+        "https://www.instagram.com/api/v1/users/web_profile_info/?username=bps_sitaro"
+      ),
+      true
+    );
+    assert.equal(
+      isIgTimelineResponseUrl("https://www.instagram.com/graphql/query"),
+      true
+    );
+    assert.equal(
+      isIgTimelineResponseUrl("https://www.instagram.com/api/graphql"),
+      true
+    );
+    assert.equal(
+      isIgTimelineResponseUrl(
+        "https://www.instagram.com/api/v1/feed/user/12345/"
+      ),
+      true
+    );
+    assert.equal(
+      isIgTimelineResponseUrl("https://www.instagram.com/static/bundles/app.js"),
+      false
+    );
+  });
+
+  it("does not trigger login wall for banner text when profile posts are visible and no login form exists", () => {
+    assert.equal(
+      detectIgLoginWall({
+        url: "https://www.instagram.com/bps_sitaro/",
+        bodyText: "Log in to Instagram to see more photos and videos.",
+        hasLoginForm: false,
+        hasVisiblePosts: true,
+      }),
+      false
+    );
+
+    assert.equal(
+      detectIgLoginWall({
+        url: "https://www.instagram.com/accounts/login/",
+        hasLoginForm: true,
+        hasVisiblePosts: false,
+      }),
+      true
+    );
+  });
+
+  it("sorts intercepted posts newest-first before slicing to limit", () => {
+    const sorted = sortPostsNewestFirst([
+      { shortcode: "OLD", publishedAt: new Date("2026-10-01T00:00:00Z") },
+      { shortcode: "NEW", publishedAt: new Date("2026-12-05T00:00:00Z") },
+      { shortcode: "MID", publishedAt: new Date("2026-11-15T00:00:00Z") },
+    ]);
+
+    assert.deepEqual(
+      sorted.map((p) => p.shortcode),
+      ["NEW", "MID", "OLD"]
+    );
   });
 });

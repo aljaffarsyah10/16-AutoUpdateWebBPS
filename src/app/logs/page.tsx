@@ -605,6 +605,7 @@ export default function LogsPage() {
                     alt={`Screenshot error ${previewScreenshot.igPost.shortcode}`}
                     width={1366}
                     height={900}
+                    loading="eager"
                     unoptimized
                     onError={() => setScreenshotLoadFailed(true)}
                     className="h-auto w-full object-contain"

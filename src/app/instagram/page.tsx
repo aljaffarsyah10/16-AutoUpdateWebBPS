@@ -933,7 +933,7 @@ export default function InstagramPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filteredPosts.map((post) => {
+              {filteredPosts.map((post, index) => {
                 const primaryFile =
                   post.mediaFiles.find((file) => file.isPrimary) ??
                   post.mediaFiles[0];
@@ -982,6 +982,7 @@ export default function InstagramPage() {
                             alt={post.shortcode}
                             width={800}
                             height={1000}
+                            loading={index < 8 ? "eager" : "lazy"}
                             unoptimized
                             onError={() =>
                               setFailedMediaIds((prev) => ({

@@ -139,6 +139,7 @@ export function CarouselPreviewModal({
                   alt={`${post.shortcode} slide ${activeSlide.slideIndex}`}
                   width={800}
                   height={1000}
+                  loading="eager"
                   unoptimized
                   onError={() =>
                     setFailedMediaIds((prev) => ({

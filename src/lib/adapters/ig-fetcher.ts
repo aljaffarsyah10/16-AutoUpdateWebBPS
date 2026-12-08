@@ -635,14 +635,35 @@ export function shouldStopMonthScroll(input: {
   return dated.every((p) => p.publishedAt.getTime() < monthStartMs);
 }
 
+export function isIgTimelineResponseUrl(url: string): boolean {
+  return (
+    url.includes("web_profile_info") ||
+    url.includes("graphql/query") ||
+    url.includes("/api/graphql") ||
+    url.includes("/api/v1/")
+  );
+}
+
+export function sortPostsNewestFirst<T extends { publishedAt: Date }>(
+  posts: T[]
+): T[] {
+  return [...posts].sort(
+    (a, b) => b.publishedAt.getTime() - a.publishedAt.getTime()
+  );
+}
+
 export function detectIgLoginWall(input: {
   url?: string;
   bodyText?: string;
   hasLoginForm?: boolean;
+  hasVisiblePosts?: boolean;
 }): boolean {
-  if (input.hasLoginForm === true) return true;
   if (input.url && /\/accounts\/login|\/challenge\/|\/consent\//i.test(input.url)) {
     return true;
+  }
+  if (input.hasLoginForm === true) return true;
+  if (input.hasVisiblePosts === true) {
+    return false;
   }
   if (input.bodyText) {
     const text = input.bodyText.toLowerCase();
@@ -670,11 +691,14 @@ async function assertNoLoginWall(
         'form#loginForm, input[name="username"], input[name="password"]'
       )
     );
+    const hasVisiblePosts =
+      document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').length > 0;
     const bodyText = (document.body?.innerText ?? "").slice(0, 4000);
     return {
       url: window.location.href,
       bodyText,
       hasLoginForm,
+      hasVisiblePosts,
     };
   });
 
@@ -685,7 +709,21 @@ async function assertNoLoginWall(
   }
 }
 
+async function dismissNonBlockingDialog(page: Page): Promise<void> {
+  const closeBtn = page
+    .locator(
+      'div[role="dialog"] button[aria-label="Close"], div[role="dialog"] button[aria-label="Tutup"], div[role="dialog"] svg[aria-label="Close"], div[role="dialog"] svg[aria-label="Tutup"]'
+    )
+    .first();
+  const isVisible = await closeBtn.isVisible().catch(() => false);
+  if (isVisible) {
+    await closeBtn.click().catch(() => undefined);
+    await page.waitForTimeout(250);
+  }
+}
+
 async function scrollProfileGrid(page: Page): Promise<void> {
+  await dismissNonBlockingDialog(page);
   await page.evaluate(() => {
     const links = Array.from(
       document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')
@@ -696,7 +734,8 @@ async function scrollProfileGrid(page: Page): Promise<void> {
     }
     window.scrollTo(0, document.body.scrollHeight);
   });
-  await page.mouse.wheel(0, 1200).catch(() => undefined);
+  await page.keyboard.press("End").catch(() => undefined);
+  await page.mouse.wheel(0, 1400).catch(() => undefined);
 }
 
 async function waitForScrollPagination(
@@ -705,17 +744,9 @@ async function waitForScrollPagination(
 ): Promise<void> {
   await Promise.race([
     page
-      .waitForResponse(
-        (res) => {
-          const url = res.url();
-          return (
-            url.includes("graphql/query") ||
-            url.includes("/api/v1/") ||
-            url.includes("web_profile_info")
-          );
-        },
-        { timeout: SCROLL_WAIT_MS + 1500 }
-      )
+      .waitForResponse((res) => isIgTimelineResponseUrl(res.url()), {
+        timeout: SCROLL_WAIT_MS + 1500,
+      })
       .catch(() => undefined),
     page.waitForTimeout(SCROLL_WAIT_MS),
   ]);
@@ -897,12 +928,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       const pendingResponseTasks = new Set<Promise<void>>();
 
       page.on("response", (response) => {
-        const url = response.url();
-        if (
-          url.includes("web_profile_info") ||
-          url.includes("graphql/query") ||
-          url.includes("/api/v1/")
-        ) {
+        if (isIgTimelineResponseUrl(response.url())) {
           const task = (async () => {
             try {
               const json = (await response.json()) as unknown;
@@ -932,19 +958,17 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
       await settlePendingResponseTasks(pendingResponseTasks);
       await assertNoLoginWall(page, "membuka profil");
 
-      if (interceptedPosts.length === 0) {
-        const profileScriptTexts = await page.$$eval(
-          'script[type="application/json"]',
-          (scripts) => scripts.map((s) => s.textContent ?? "")
-        );
-        mergePosts(
-          interceptedPosts,
-          extractPostsFromScriptTexts(
-            profileScriptTexts,
-            options.includeVideoThumbnail
-          )
-        );
-      }
+      const profileScriptTexts = await page.$$eval(
+        'script[type="application/json"]',
+        (scripts) => scripts.map((s) => s.textContent ?? "")
+      );
+      mergePosts(
+        interceptedPosts,
+        extractPostsFromScriptTexts(
+          profileScriptTexts,
+          options.includeVideoThumbnail
+        )
+      );
 
       if (interceptedPosts.length > 0) {
         if (monthRange) {
@@ -995,10 +1019,12 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
               scrollIterations,
             })
           );
-          return interceptedPosts.filter(
-            (p) =>
-              p.publishedAt >= monthRange.start &&
-              p.publishedAt <= monthRange.end
+          return sortPostsNewestFirst(
+            interceptedPosts.filter(
+              (p) =>
+                p.publishedAt >= monthRange.start &&
+                p.publishedAt <= monthRange.end
+            )
           );
         }
 
@@ -1048,7 +1074,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
             scrollIterations,
           })
         );
-        return interceptedPosts.slice(0, limit);
+        return sortPostsNewestFirst(interceptedPosts).slice(0, limit);
       }
 
       // Fallback DOM scraping for public profile post links
