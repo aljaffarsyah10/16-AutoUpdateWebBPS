@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeFetchDiagnostics,
   extractDomPostMediaUrls,
   extractPostsFromIgPayload,
   extractPostsFromScriptTexts,
@@ -366,5 +367,26 @@ describe("ig-fetcher: modern Instagram API & script JSON payload parsing", () =>
       "https://scontent.cdninstagram.com/v/s1_1080x1350.jpg",
       "https://scontent.cdninstagram.com/v/s2_1080x1350.jpg",
     ]);
+  });
+});
+
+describe("ig-fetcher: computeFetchDiagnostics", () => {
+  it("computes totalInterceptedCount, oldestFetchedAt, and newestFetchedAt", () => {
+    const diag = computeFetchDiagnostics([
+      { publishedAt: new Date("2026-12-07T08:00:00.000Z") },
+      { publishedAt: new Date("2026-05-10T04:00:00.000Z") },
+      { publishedAt: new Date("2026-09-15T12:00:00.000Z") },
+    ]);
+
+    assert.equal(diag.totalInterceptedCount, 3);
+    assert.equal(diag.oldestFetchedAt?.toISOString(), "2026-05-10T04:00:00.000Z");
+    assert.equal(diag.newestFetchedAt?.toISOString(), "2026-12-07T08:00:00.000Z");
+  });
+
+  it("returns nulls when posts list is empty", () => {
+    const diag = computeFetchDiagnostics([]);
+    assert.equal(diag.totalInterceptedCount, 0);
+    assert.equal(diag.oldestFetchedAt, null);
+    assert.equal(diag.newestFetchedAt, null);
   });
 });

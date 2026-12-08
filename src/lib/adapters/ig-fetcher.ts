@@ -1,6 +1,7 @@
 import { chromium, type BrowserContext, type Page } from "playwright";
 import {
   IgFetchedPostSchema,
+  type IgFetchDiagnostics,
   type IgFetchedPost,
   type IgFetchOptions,
   type IIgFetcherAdapter,
@@ -554,6 +555,25 @@ export function extractPostsFromScriptTexts(
   return results;
 }
 
+export function computeFetchDiagnostics(
+  posts: Array<{ publishedAt: Date }>
+): IgFetchDiagnostics {
+  const sortedTimestamps = posts
+    .map((p) => p.publishedAt.getTime())
+    .filter((ts) => Number.isFinite(ts) && ts > 0)
+    .sort((a, b) => a - b);
+
+  return {
+    totalInterceptedCount: posts.length,
+    oldestFetchedAt:
+      sortedTimestamps.length > 0 ? new Date(sortedTimestamps[0]) : null,
+    newestFetchedAt:
+      sortedTimestamps.length > 0
+        ? new Date(sortedTimestamps[sortedTimestamps.length - 1])
+        : null,
+  };
+}
+
 export function shouldStopMonthScroll(input: {
   posts: Array<{ publishedAt: Date }>;
   newBatchPosts: Array<{ publishedAt: Date }>;
@@ -866,7 +886,10 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
                 posts: interceptedPosts,
                 newBatchPosts,
                 monthStart: monthRange.start,
-              })
+              }) ||
+              interceptedPosts
+                .slice(3)
+                .filter((p) => p.publishedAt < monthRange.start).length >= 3
             ) {
               break;
             }
@@ -879,6 +902,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
             }
           }
 
+          options.onDiagnostics?.(computeFetchDiagnostics(interceptedPosts));
           return interceptedPosts.filter(
             (p) =>
               p.publishedAt >= monthRange.start &&
@@ -886,6 +910,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           );
         }
 
+        options.onDiagnostics?.(computeFetchDiagnostics(interceptedPosts));
         return interceptedPosts.slice(0, limit);
       }
 
@@ -934,6 +959,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
       const targetLinks = monthRange ? postLinks : postLinks.slice(0, limit);
       const fallbackPosts: IgFetchedPost[] = [];
+      const allFallbackPosts: IgFetchedPost[] = [];
       let consecutiveOlderCount = 0;
 
       for (let idx = 0; idx < targetLinks.length; idx++) {
@@ -1051,6 +1077,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
           }
 
           if (postData) {
+            allFallbackPosts.push(postData);
             if (monthRange) {
               if (postData.publishedAt < monthRange.start) {
                 if (idx >= 3) {
@@ -1073,6 +1100,7 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
         }
       }
 
+      options.onDiagnostics?.(computeFetchDiagnostics(allFallbackPosts));
       return fallbackPosts;
     } finally {
       await browser.close();

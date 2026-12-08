@@ -749,4 +749,57 @@ describe("IgSyncService: monthly sync, deduplication, force & deletePost", () =>
     assert.equal(await hasFileOnDisk(oldFilePath), true);
     assert.notEqual(store.mediaFiles[0].contentHash, oldHash);
   });
+
+  it("logs informative date-range message when month sync has 0 matches but adapter intercepted posts outside month", async () => {
+    const store = setupFakePrisma();
+    const adapter: IIgFetcherAdapter = {
+      name: "MockAdapter",
+      fetchRecentPosts: async (opts) => {
+        opts.onDiagnostics?.({
+          totalInterceptedCount: 12,
+          oldestFetchedAt: new Date("2026-05-10T04:00:00.000Z"),
+          newestFetchedAt: new Date("2026-12-07T08:00:00.000Z"),
+        });
+        return [];
+      },
+    };
+
+    const service = new IgSyncService(adapter, store.deps);
+    const summary = await service.syncNow({ mode: "month", month: "2026-08" });
+
+    assert.equal(summary.discoveredCount, 0);
+    assert.equal(
+      summary.message,
+      "Sync @bps_sitaro (2026-08): 0 post ditemukan pada bulan 2026-08 (12 post ter-intercept berada di rentang 2026-05-10 s.d. 2026-12-07)."
+    );
+    const meta = JSON.parse(String(store.activityLogs[0]?.metadataJson));
+    assert.equal(meta.totalInterceptedCount, 12);
+    assert.equal(meta.filteredOutCount, 12);
+    assert.equal(meta.oldestFetchedAt, "2026-05-10T04:00:00.000Z");
+    assert.equal(meta.newestFetchedAt, "2026-12-07T08:00:00.000Z");
+  });
+
+  it("logs connection/cookie warning only when totalInterceptedCount is 0 in month sync", async () => {
+    const store = setupFakePrisma();
+    const adapter: IIgFetcherAdapter = {
+      name: "MockAdapter",
+      fetchRecentPosts: async (opts) => {
+        opts.onDiagnostics?.({
+          totalInterceptedCount: 0,
+          oldestFetchedAt: null,
+          newestFetchedAt: null,
+        });
+        return [];
+      },
+    };
+
+    const service = new IgSyncService(adapter, store.deps);
+    const summary = await service.syncNow({ mode: "month", month: "2026-08" });
+
+    assert.equal(summary.discoveredCount, 0);
+    assert.match(
+      summary.message,
+      /0 post ter-intercept\)\. Periksa koneksi atau ig_session_cookie di Settings\./
+    );
+  });
 });

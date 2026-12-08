@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { prisma } from "@/lib/prisma";
 import type {
+  IgFetchDiagnostics,
   IgFetchOptions,
   IgFetchedPost,
   IIgFetcherAdapter,
@@ -215,6 +216,7 @@ export class IgSyncService {
       );
       const sessionCookie = rawSessionCookie.trim() || undefined;
 
+      let adapterDiag: IgFetchDiagnostics | undefined;
       const fetchOptions: IgFetchOptions & {
         month?: string;
         sessionCookie?: string;
@@ -224,6 +226,9 @@ export class IgSyncService {
         includeVideoThumbnail,
         ...(mode === "month" && month ? { month } : {}),
         ...(sessionCookie ? { sessionCookie } : {}),
+        onDiagnostics: (diag) => {
+          adapterDiag = diag;
+        },
       };
 
       const fetchedPosts = await this.adapter.fetchRecentPosts(fetchOptions);
@@ -284,23 +289,34 @@ export class IgSyncService {
         .map((p) => p.publishedAt.getTime())
         .filter((ts) => Number.isFinite(ts) && ts > 0)
         .sort((a, b) => a - b);
-      const oldestFetchedAt =
+      const totalInterceptedCount =
+        adapterDiag?.totalInterceptedCount ?? fetchedPosts.length;
+      const oldestDate =
         sortedTimestamps.length > 0
-          ? new Date(sortedTimestamps[0]).toISOString()
-          : null;
-      const newestFetchedAt =
+          ? new Date(sortedTimestamps[0])
+          : (adapterDiag?.oldestFetchedAt ?? null);
+      const newestDate =
         sortedTimestamps.length > 0
-          ? new Date(sortedTimestamps[sortedTimestamps.length - 1]).toISOString()
-          : null;
+          ? new Date(sortedTimestamps[sortedTimestamps.length - 1])
+          : (adapterDiag?.newestFetchedAt ?? null);
+      const oldestFetchedAt = oldestDate ? oldestDate.toISOString() : null;
+      const newestFetchedAt = newestDate ? newestDate.toISOString() : null;
 
       const modeLabel = mode === "month" && month ? ` (${month})` : "";
       let message: string;
       if (discoveredCount === 0) {
         if (mode === "month" && month) {
-          message =
-            fetchedPosts.length === 0
-              ? `Sync @${username}${modeLabel}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept). Periksa koneksi atau ig_session_cookie di Settings.`
-              : `Sync @${username}${modeLabel}: 0 post cocok dengan bulan ${month} (dari ${fetchedPosts.length} post yang ditemukan).`;
+          if (totalInterceptedCount === 0) {
+            message = `Sync @${username}${modeLabel}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept). Periksa koneksi atau ig_session_cookie di Settings.`;
+          } else {
+            const oldestStr = oldestDate
+              ? oldestDate.toISOString().slice(0, 10)
+              : "?";
+            const newestStr = newestDate
+              ? newestDate.toISOString().slice(0, 10)
+              : "?";
+            message = `Sync @${username} (${month}): 0 post ditemukan pada bulan ${month} (${totalInterceptedCount} post ter-intercept berada di rentang ${oldestStr} s.d. ${newestStr}).`;
+          }
         } else {
           message = `Sync @${username}: Tidak ada post yang ditemukan dari Instagram (0 post ter-intercept).`;
         }
@@ -319,8 +335,8 @@ export class IgSyncService {
             mode,
             month: month ?? null,
             force,
-            totalInterceptedCount: fetchedPosts.length,
-            filteredOutCount: fetchedPosts.length - posts.length,
+            totalInterceptedCount,
+            filteredOutCount: totalInterceptedCount - posts.length,
             oldestFetchedAt,
             newestFetchedAt,
             discoveredCount,
@@ -726,10 +742,16 @@ export class IgSyncService {
       "publish_mode",
       "SEMI_AUTO"
     );
-    const defaultCategory = await this.settings.getSetting(
+    const defaultCategoryRaw = await this.settings.getSetting(
       "bps_default_category",
-      "Berita"
+      "Statistik Lain"
     );
+    const defaultCategory =
+      defaultCategoryRaw === "Siaran Pers" ||
+      defaultCategoryRaw === "Sensus dan Survey" ||
+      defaultCategoryRaw === "Statistik Lain"
+        ? defaultCategoryRaw
+        : "Statistik Lain";
     const autoCleanHashtags = await this.settings.getSettingBoolean(
       "auto_clean_hashtags",
       true
@@ -744,6 +766,7 @@ export class IgSyncService {
         igPostId: igPostDbId,
         editedTitle: parsed.title,
         editedContent: parsed.content,
+        tags: parsed.tags || null,
         category: defaultCategory,
         uploadStatus:
           publishMode === "FULL_AUTO"

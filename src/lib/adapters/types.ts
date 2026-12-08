@@ -12,12 +12,19 @@ export const IgFetchedPostSchema = z.object({
 
 export type IgFetchedPost = z.infer<typeof IgFetchedPostSchema>;
 
+export interface IgFetchDiagnostics {
+  totalInterceptedCount: number;
+  oldestFetchedAt: Date | null;
+  newestFetchedAt: Date | null;
+}
+
 export interface IgFetchOptions {
   username: string;
   limit: number;
   includeVideoThumbnail: boolean;
   month?: string;
   sessionCookie?: string;
+  onDiagnostics?: (diag: IgFetchDiagnostics) => void;
 }
 
 /**
@@ -28,10 +35,21 @@ export interface IIgFetcherAdapter {
   fetchRecentPosts(options: IgFetchOptions): Promise<IgFetchedPost[]>;
 }
 
+export const BPS_ACTIVITY_CATEGORIES = [
+  "Siaran Pers",
+  "Sensus dan Survey",
+  "Statistik Lain",
+] as const;
+
+export type BpsActivityCategory = (typeof BPS_ACTIVITY_CATEGORIES)[number];
+
 export const BpsUploadPayloadSchema = z.object({
   jobId: z.string().min(1),
-  title: z.string().min(1).max(200),
+  title: z.string().min(1).max(255),
   content: z.string().min(1),
+  titleEn: z.string().min(1).max(255).optional(),
+  contentEn: z.string().min(1).optional(),
+  tags: z.string().max(100).optional(),
   category: z.string().min(1),
   publishedAt: z.date(),
   primaryImagePath: z.string().min(1),
