@@ -6,6 +6,7 @@ import {
   DatabaseZap,
   Images,
   LayoutDashboard,
+  Newspaper,
   ScrollText,
   Settings,
   Upload,
@@ -35,6 +36,11 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Antrean Web BPS",
     href: "/upload-queue",
     icon: Upload,
+  },
+  {
+    label: "Berita Web BPS",
+    href: "/bps-berita",
+    icon: Newspaper,
   },
   {
     label: "Log Aktivitas",

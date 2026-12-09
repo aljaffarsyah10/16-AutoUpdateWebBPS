@@ -5,6 +5,7 @@ const PROTECTED_PREFIXES = [
   "/dashboard",
   "/instagram",
   "/upload-queue",
+  "/bps-berita",
   "/logs",
   "/settings",
 ] as const;
