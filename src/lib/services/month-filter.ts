@@ -67,6 +67,64 @@ export function getCurrentWitaMonth(date: Date = new Date()): string {
   return `${year}-${month}`;
 }
 
+const INDO_MONTH_NAMES = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+export interface MonthlyPostGroup<T> {
+  monthKey: string;
+  label: string;
+  posts: T[];
+}
+
+export function groupPostsByWitaMonth<
+  T extends { publishedAt: string | Date },
+>(posts: T[]): MonthlyPostGroup<T>[] {
+  const groups = new Map<string, T[]>();
+
+  for (const post of posts) {
+    const dt =
+      post.publishedAt instanceof Date
+        ? post.publishedAt
+        : new Date(post.publishedAt);
+    const monthKey = Number.isNaN(dt.getTime())
+      ? "0000-00"
+      : getCurrentWitaMonth(dt);
+    const list = groups.get(monthKey);
+    if (list) {
+      list.push(post);
+    } else {
+      groups.set(monthKey, [post]);
+    }
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([monthKey, items]) => {
+      const [yearStr, monthStr] = monthKey.split("-");
+      const monthIdx = Number(monthStr) - 1;
+      const monthName = INDO_MONTH_NAMES[monthIdx];
+      const label =
+        monthName && yearStr ? `${monthName} ${yearStr}` : "Tanggal Tidak Diketahui";
+      return {
+        monthKey,
+        label,
+        posts: items,
+      };
+    });
+}
+
 export const IgSyncRequestSchema = z
   .object({
     mode: z.enum(["recent", "month"]).optional(),

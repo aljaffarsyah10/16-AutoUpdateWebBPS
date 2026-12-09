@@ -20,6 +20,7 @@ import {
 import { IgSyncService } from "@/lib/services/ig-sync.service";
 import {
   getCurrentWitaMonth,
+  groupPostsByWitaMonth,
   parseMonthRange,
 } from "@/lib/services/month-filter";
 import { parsePostsQueryLimit } from "@/app/api/instagram/posts/route";
@@ -325,5 +326,27 @@ describe("0B.1: /api/graphql interception, non-blocking overlay & chronological 
     assert.equal(headerStyle.length, 2);
     assert.equal(headerStyle[0].name, "sessionid");
     assert.equal(headerStyle[1].name, "csrftoken");
+  });
+
+  it("groups posts by WITA month descending (Desember above November)", () => {
+    const groups = groupPostsByWitaMonth([
+      { id: "nov", publishedAt: "2026-11-20T05:00:00.000Z" },
+      { id: "dec1", publishedAt: "2026-12-07T03:00:00.000Z" },
+      { id: "dec2", publishedAt: "2026-11-30T16:30:00.000Z" }, // 2026-12-01 00:30 WITA
+      { id: "oct", publishedAt: "2026-10-15T04:00:00.000Z" },
+    ]);
+
+    assert.deepEqual(
+      groups.map((g) => ({
+        monthKey: g.monthKey,
+        label: g.label,
+        ids: g.posts.map((p) => p.id),
+      })),
+      [
+        { monthKey: "2026-12", label: "Desember 2026", ids: ["dec1", "dec2"] },
+        { monthKey: "2026-11", label: "November 2026", ids: ["nov"] },
+        { monthKey: "2026-10", label: "Oktober 2026", ids: ["oct"] },
+      ]
+    );
   });
 });

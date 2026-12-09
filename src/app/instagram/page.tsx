@@ -1,14 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getCurrentWitaMonth } from "@/lib/services/month-filter";
+import {
+  getCurrentWitaMonth,
+  groupPostsByWitaMonth,
+} from "@/lib/services/month-filter";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarDays,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   RefreshCw,
   Search,
   Trash2,
@@ -39,6 +44,7 @@ import { cn } from "@/lib/utils";
 
 type StatusFilter = "ALL" | "DOWNLOADED" | "DOWNLOADING" | "FAILED_DOWNLOAD";
 type SyncMode = "recent" | "month";
+type ViewMode = "grid" | "monthly_compact";
 
 type IgPostWithPublishJob = IgPostItem & {
   publishJob?: {
@@ -79,6 +85,7 @@ export default function InstagramPage() {
   const [syncRunning, setSyncRunning] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [syncMode, setSyncMode] = useState<SyncMode>("recent");
@@ -288,6 +295,11 @@ export default function InstagramPage() {
       );
     });
   }, [posts, searchQuery, statusFilter]);
+
+  const monthlyGroups = useMemo(
+    () => groupPostsByWitaMonth(filteredPosts),
+    [filteredPosts]
+  );
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -843,6 +855,41 @@ export default function InstagramPage() {
                 </Button>
               </div>
 
+              <div
+                className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+                role="tablist"
+                aria-label="Tampilan galeri konten Instagram"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "grid"}
+                  onClick={() => setViewMode("grid")}
+                  className={
+                    viewMode === "grid"
+                      ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                      : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                  }
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Standar</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "monthly_compact"}
+                  onClick={() => setViewMode("monthly_compact")}
+                  className={
+                    viewMode === "monthly_compact"
+                      ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                      : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                  }
+                >
+                  <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Per Bulan (Ringkas)</span>
+                </button>
+              </div>
+
               {selectedIds.length > 0 && (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {selectedIds.length} postingan dipilih
@@ -931,145 +978,229 @@ export default function InstagramPage() {
                 </Button>
               )}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filteredPosts.map((post, index) => {
-                const primaryFile =
-                  post.mediaFiles.find((file) => file.isPrimary) ??
-                  post.mediaFiles[0];
-                const isImageFailed = primaryFile
-                  ? Boolean(failedMediaIds[primaryFile.id])
-                  : false;
-                const isPublished =
-                  post.publishJob?.uploadStatus === "PUBLISHED";
-                const isDeleting = deletingPostId === post.id;
-                const isChecked = selectedIdSet.has(post.id);
+          ) : (() => {
+            const renderPostCard = (
+              post: IgPostWithPublishJob,
+              index: number,
+              compact: boolean
+            ) => {
+              const primaryFile =
+                post.mediaFiles.find((file) => file.isPrimary) ??
+                post.mediaFiles[0];
+              const isImageFailed = primaryFile
+                ? Boolean(failedMediaIds[primaryFile.id])
+                : false;
+              const isPublished =
+                post.publishJob?.uploadStatus === "PUBLISHED";
+              const isDeleting = deletingPostId === post.id;
+              const isChecked = selectedIdSet.has(post.id);
 
-                return (
-                  <div
-                    key={post.id}
+              return (
+                <div
+                  key={post.id}
+                  className={cn(
+                    "group relative flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors duration-150 hover:border-primary/40",
+                    isChecked
+                      ? "border-[#005B96] ring-2 ring-[#005B96]/20"
+                      : "border-border"
+                  )}
+                >
+                  <label
+                    onClick={(event) => event.stopPropagation()}
                     className={cn(
-                      "group relative flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors duration-150 hover:border-primary/40",
-                      isChecked
-                        ? "border-[#005B96] ring-2 ring-[#005B96]/20"
-                        : "border-border"
+                      "absolute z-10 inline-flex cursor-pointer items-center justify-center rounded-md border border-border bg-card/90 shadow-xs backdrop-blur-xs transition-colors hover:bg-card",
+                      compact ? "top-2 left-2 p-1" : "top-3 left-3 p-1.5"
+                    )}
+                    title={`Pilih postingan ${post.shortcode}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleSelectPost(post.id)}
+                      disabled={isBulkDeleting || isDeleting}
+                      aria-label={`Pilih postingan ${post.shortcode}`}
+                      className={cn(
+                        "cursor-pointer rounded border-input accent-[#005B96]",
+                        compact ? "h-3.5 w-3.5" : "h-4 w-4"
+                      )}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPostId(post.id)}
+                    className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-border bg-muted/40">
+                      {primaryFile && !isImageFailed ? (
+                        <Image
+                          src={getMediaPreviewUrl(primaryFile.id)}
+                          alt={post.shortcode}
+                          width={800}
+                          height={1000}
+                          loading={index < 8 ? "eager" : "lazy"}
+                          unoptimized
+                          onError={() =>
+                            setFailedMediaIds((prev) => ({
+                              ...prev,
+                              [primaryFile.id]: true,
+                            }))
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                          <ImageIcon
+                            className="h-5 w-5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>Pratinjau tidak tersedia</span>
+                        </div>
+                      )}
+
+                      {post.mediaCount > 1 && (
+                        <span
+                          className={cn(
+                            "absolute inline-flex items-center gap-1 rounded-md border border-border bg-card font-medium text-foreground tabular-nums",
+                            compact
+                              ? "top-2 right-2 px-1.5 py-0.5 text-[10px]"
+                              : "top-3 right-3 px-2 py-1 text-xs"
+                          )}
+                        >
+                          <Layers
+                            className={cn(
+                              "text-text-secondary",
+                              compact ? "h-3 w-3" : "h-3.5 w-3.5"
+                            )}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>{post.mediaCount} slide</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        "flex flex-1 flex-col justify-between",
+                        compact ? "gap-1.5 p-2.5" : "gap-3 p-4"
+                      )}
+                    >
+                      <div className={compact ? "space-y-1.5" : "space-y-2"}>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <PipelineStatusBadge status={post.fetchStatus} />
+                          <span
+                            className={cn(
+                              "text-muted-foreground tabular-nums",
+                              compact ? "text-[10px]" : "text-xs"
+                            )}
+                          >
+                            {formatIndoDate(post.publishedAt)}
+                          </span>
+                        </div>
+
+                        <p
+                          className={cn(
+                            "font-medium leading-snug text-foreground",
+                            compact
+                              ? "line-clamp-2 text-xs"
+                              : "line-clamp-2 text-sm"
+                          )}
+                        >
+                          {post.captionRaw}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-2 border-t border-border text-muted-foreground",
+                      compact ? "px-2.5 py-2 text-[11px]" : "px-4 py-3 text-xs"
                     )}
                   >
-                    <label
-                      onClick={(event) => event.stopPropagation()}
-                      className="absolute top-3 left-3 z-10 inline-flex cursor-pointer items-center justify-center rounded-md border border-border bg-card/90 p-1.5 shadow-xs backdrop-blur-xs transition-colors hover:bg-card"
-                      title={`Pilih postingan ${post.shortcode}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleSelectPost(post.id)}
-                        disabled={isBulkDeleting || isDeleting}
-                        aria-label={`Pilih postingan ${post.shortcode}`}
-                        className="h-4 w-4 cursor-pointer rounded border-input accent-[#005B96]"
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPostId(post.id)}
-                      className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-border bg-muted/40">
-                        {primaryFile && !isImageFailed ? (
-                          <Image
-                            src={getMediaPreviewUrl(primaryFile.id)}
-                            alt={post.shortcode}
-                            width={800}
-                            height={1000}
-                            loading={index < 8 ? "eager" : "lazy"}
-                            unoptimized
-                            onError={() =>
-                              setFailedMediaIds((prev) => ({
-                                ...prev,
-                                [primaryFile.id]: true,
-                              }))
-                            }
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
-                            <ImageIcon
-                              className="h-5 w-5"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                            <span>Pratinjau tidak tersedia</span>
-                          </div>
-                        )}
-
-                        {post.mediaCount > 1 && (
-                          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground tabular-nums">
-                            <Layers
-                              className="h-3.5 w-3.5 text-text-secondary"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                            <span>{post.mediaCount} slide</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <PipelineStatusBadge status={post.fetchStatus} />
-                            <span className="text-xs text-muted-foreground tabular-nums">
-                              {formatIndoDate(post.publishedAt)}
-                            </span>
-                          </div>
-
-                          <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
-                            {post.captionRaw}
-                          </p>
-                        </div>
-                      </div>
-                    </button>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
-                      <span className="truncate font-mono">
-                        {primaryFile?.fileName ?? `${post.shortcode}.jpg`}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-2">
+                    <span className="truncate font-mono">
+                      {primaryFile?.fileName ?? `${post.shortcode}.jpg`}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!compact && (
                         <span className="font-mono text-[11px]">
                           {post.shortcode}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleDeletePost(post.id, isPublished)
-                          }
-                          disabled={isDeleting || deletingPostId !== null}
-                          aria-label={`Hapus postingan ${post.shortcode}`}
-                          title="Hapus post & file lokal"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors duration-150 hover:border-status-danger-border hover:bg-status-danger-bg hover:text-status-danger disabled:pointer-events-none disabled:opacity-50"
-                        >
-                          {isDeleting ? (
-                            <RefreshCw
-                              className="h-3.5 w-3.5 animate-spin"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Trash2
-                              className="h-3.5 w-3.5"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleDeletePost(post.id, isPublished)
+                        }
+                        disabled={isDeleting || deletingPostId !== null}
+                        aria-label={`Hapus postingan ${post.shortcode}`}
+                        title="Hapus post & file lokal"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors duration-150 hover:border-status-danger-border hover:bg-status-danger-bg hover:text-status-danger disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {isDeleting ? (
+                          <RefreshCw
+                            className="h-3.5 w-3.5 animate-spin"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Trash2
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                </div>
+              );
+            };
+
+            if (viewMode === "monthly_compact") {
+              let runningIndex = 0;
+              return (
+                <div className="space-y-6">
+                  {monthlyGroups.map((group) => (
+                    <div key={group.monthKey} className="space-y-3">
+                      <div className="flex items-center justify-between border-b border-border pb-2">
+                        <div className="flex items-center gap-2">
+                          <CalendarDays
+                            className="h-4 w-4 text-[#005B96]"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <h2 className="text-sm font-semibold text-foreground">
+                            {group.label}
+                          </h2>
+                        </div>
+                        <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                          {group.posts.length} konten
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                        {group.posts.map((post) => {
+                          const cardIndex = runningIndex++;
+                          return renderPostCard(post, cardIndex, true);
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {filteredPosts.map((post, index) =>
+                  renderPostCard(post, index, false)
+                )}
+              </div>
+            );
+          })()}
         </section>
       </div>
 
