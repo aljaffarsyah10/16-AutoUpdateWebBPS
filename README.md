@@ -34,19 +34,23 @@ flowchart LR
 ```
 
 ### Tahap 1 — Fetch `@bps_sitaro` & Konversi `.jpg`
-- **Adapter Pengambilan (`src/lib/adapters/ig-fetcher.ts`)**: Mengambil metadata postingan terbaru dari akun target `@bps_sitaro` (`IMAGE`, `CAROUSEL`, maupun thumbnail `VIDEO`).
-- **Idempotency**: Setiap postingan diperiksa berdasarkan `ig_post_id` di database sehingga tidak pernah diunduh ulang secara duplikat.
-- **Pemrosesan Gambar (`src/lib/services/image-processor.ts`)**: Menggunakan `sharp` untuk mengonversi seluruh gambar/slide/thumbnail ke format `.jpg` (sRGB, lebar maks 1600px, kualitas adaptif sesuai `jpg_max_size_kb`) dan menyimpannya ke `storage/downloads/YYYY-MM/YYYYMMDD_<shortcode>_<slide_index>.jpg`.
-- **Parser Caption (`src/lib/services/caption-parser.ts`)**: Membersihkan hashtag (opsional), mengekstrak judul berita otomatis dari baris pertama caption, dan menyiapkan ringkasan konten.
+- **Adapter Pengambilan (`src/lib/adapters/ig-fetcher.ts`)**: Mengambil postingan dari akun target `@bps_sitaro` (`IMAGE`, `CAROUSEL`, maupun thumbnail `VIDEO`) dalam mode **Terbaru** (hingga `50` post via scroll pagination) maupun mode **Per Bulan** (`YYYY-MM`, zona waktu WITA `UTC+8`), dengan dukungan `ig_session_cookie` (format cookie header, JSON, maupun nilai `sessionid` mentah).
+- **Idempotency & Deduplikasi**: Memeriksa keberadaan file fisik `.jpg` di disk dan hash konten `SHA-256` (`src/lib/storage.ts`) agar konten identik tidak diunduh ulang, sekaligus mendukung unduh ulang paksa (`force`) dan hapus satuan/massal.
+- **Pemrosesan Gambar (`src/lib/services/image-processor.ts`)**: Menggunakan `sharp` untuk mengonversi seluruh gambar/slide/thumbnail ke format `.jpg` (sRGB, lebar maks 1600px, kualitas adaptif `<= jpg_max_size_kb`, maks `149 KB` untuk upload Web BPS) dan menyimpannya ke `storage/downloads/YYYY-MM/`.
+- **Parser Caption (`src/lib/services/caption-parser.ts`)**: Mengekstrak judul berita, isi paragraf, dan `tags` (dipisah koma tanpa `#`, maks 100 karakter), serta dukungan auto-translate draf bilingual `ID → EN` (`src/lib/services/translator.service.ts`).
 
-### Tahap 2 — Kurasi & Auto-Upload ke Web BPS
+### Tahap 2 — Kurasi, Cek Berita Web BPS & Auto-Upload
 - **Mode Publikasi**:
-  - **Semi-Auto (`SEMI_AUTO`)**: Postingan berstatus `READY_FOR_REVIEW` dikurasi terlebih dahulu oleh admin/operator di halaman **Antrian Upload (`/upload-queue`)** (edit judul, isi berita, kategori, dan pilih gambar utama `.jpg`), lalu diantrekan (`QUEUED_FOR_UPLOAD`).
-  - **Full-Auto (`FULL_AUTO`)**: Postingan yang berhasil diunduh masuk antrean `QUEUED_FOR_UPLOAD` untuk diunggah ke Web BPS oleh scheduler (`node-cron` di `src/lib/services/scheduler.ts`).
-- **Adapter Upload (`src/lib/adapters/bps-uploader.ts`)**:
-  - `PlaywrightBpsUploadAdapter`: Otomatisasi browser headless Chromium untuk login ke CMS/Web BPS, mengisi form berita, mengunggah file `.jpg`, dan menerbitkan berita.
+  - **Semi-Auto (`SEMI_AUTO`)**: Postingan berstatus `READY_FOR_REVIEW` dikurasi di **Antrean Web BPS (`/upload-queue`)** (edit judul & rincian Indonesia/English, kategori resmi `Siaran Pers` / `Sensus dan Survey` / `Statistik Lain`, tanggal berita, tags, dan slide utama `.jpg`), lalu diantrekan (`QUEUED_FOR_UPLOAD`).
+  - **Full-Auto (`FULL_AUTO`)**: Postingan yang berhasil diunduh langsung masuk antrean `QUEUED_FOR_UPLOAD` untuk diproses scheduler (`node-cron` di `src/lib/services/scheduler.ts`).
+- **Adapter Upload (`src/lib/adapters/bps-uploader.ts`) & Auto-Retry (`src/lib/services/bps-queue.service.ts`)**:
+  - `PlaywrightBpsUploadAdapter`: Mengisi form asli `web-be.apps.bps.go.id/berita/create` (termasuk tab English, editor Quill.js `#rincian_ind` & `#rincian_eng`, `#date`, `#foto <= 150 KB`, `#tags`, dan `#simpan`) serta menyimpan ulang `storageState` sesi.
   - `ApiBpsUploadAdapter`: Alternatif upload via REST API Web BPS menggunakan Bearer Token.
-- **Audit & Observabilitas**: Seluruh aktivitas Tahap 1 dan Tahap 2 dicatat di tabel `activity_logs` dan dapat dipantau melalui halaman **Log Aktivitas (`/logs`)**, termasuk screenshot otomatis jika terjadi kegagalan Playwright.
+  - Auto-retry otomatis dengan exponential backoff (`MAX_RETRIES = 3`) untuk error jaringan/timeout/5xx.
+- **Cek Berita Web BPS & Browser Extension (`extension/` + `/bps-berita`)**:
+  - Halaman **Berita Web BPS (`/bps-berita`)** menampilkan **3 berita terakhir** dari `https://web-be.apps.bps.go.id/berita` beserta tanggal berita terakhir sebagai pembanding dengan konten IG lokal.
+  - Dilengkapi **Chrome/Edge Extension (`extension/`)** (Manifest V3) untuk mengambil 3 berita terakhir langsung dari tab browser yang sudah login manual tanpa perlu auto-auth Playwright.
+- **Audit & Observabilitas**: Seluruh aktivitas Tahap 1, Tahap 2, dan Extension dicatat di tabel `activity_logs` dan dapat dipantau melalui halaman **Log Aktivitas (`/logs`)**, termasuk screenshot otomatis jika terjadi kegagalan Playwright.
 
 ---
 
@@ -65,10 +69,11 @@ flowchart LR
 | :--- | :--- |
 | `/login` | Halaman login admin/operator |
 | `/dashboard` | Ringkasan metrik pipeline (post IG, file `.jpg`, antrean, published, log terbaru) |
-| `/instagram` | Manajemen Tahap 1: tombol *Sync IG Sekarang*, galeri `.jpg`, preview carousel, unduh `.jpg`/`.zip`, dan retry download |
-| `/upload-queue` | Manajemen Tahap 2: kurasi judul/isi/kategori/gambar utama, tombol approve, skip, retry, dan riwayat tayang |
+| `/instagram` | Manajemen Tahap 1: sync mode *Terbaru* (hingga 50) & *Per Bulan*, tampilan *Standar* vs *Per Bulan (Ringkas)*, preview carousel, unduh `.jpg`/`.zip`, dan hapus satuan/massal |
+| `/upload-queue` | Manajemen Tahap 2: kurasi bilingual (ID/EN), kategori resmi Web BPS, tanggal, tags, gambar utama `.jpg`, approve, skip, retry, dan riwayat tayang |
+| `/bps-berita` | Cek 3 berita terakhir di `web-be.apps.bps.go.id/berita`, pembanding tanggal IG lokal, serta token & panduan *Browser Extension* |
 | `/logs` | Log eksekusi Tahap 1, Tahap 2, & Sistem beserta preview screenshot error Playwright |
-| `/settings` | Pengaturan target IG, batas fetch, mode publikasi, jadwal cron, serta kredensial Web BPS terenkripsi & tes koneksi |
+| `/settings` | Pengaturan target IG, `ig_fetch_limit` (maks 50), `ig_session_cookie`, mode publikasi, jadwal cron, serta kredensial Web BPS terenkripsi & tes koneksi |
 
 ---
 
@@ -137,7 +142,7 @@ flowchart LR
 
 6. **Perintah Verifikasi (Test, Typecheck, Lint):**
    ```bash
-   npm test          # Menjalankan unit test (crypto, storage, caption-parser, image-processor)
+   npm test          # Menjalankan unit & integration test (38 suites / 118 test)
    npm run typecheck # Memeriksa tipe TypeScript
    npm run lint      # Memeriksa aturan ESLint
    ```
@@ -201,21 +206,21 @@ Setelah menjalankan `npm run db:seed`, akun admin default berikut akan dibuat di
 
 ## 6. Pemeliharaan Selector Web BPS & Troubleshooting
 
-### A. Pemeliharaan Selector Web BPS (`src/lib/adapters/bps-uploader.ts`)
-Portal Web BPS dapat mengalami pembaruan tampilan/HTML sewaktu-waktu. Jika auto-upload Playwright gagal dengan kode `SELECTOR_NOT_FOUND`, perbarui selector CSS pada `PlaywrightBpsUploadAdapter` di `src/lib/adapters/bps-uploader.ts`:
+### A. Pemeliharaan Selector Web BPS (`src/lib/adapters/bps-uploader.ts` & `bps-berita-checker.ts`)
+Portal Web BPS (`https://web-be.apps.bps.go.id`) dapat mengalami pembaruan tampilan/HTML sewaktu-waktu. Jika upload atau cek berita gagal dengan kode `SELECTOR_NOT_FOUND`, perbarui selector CSS pada `src/lib/adapters/bps-uploader.ts` dan `extension/content-berita.js`:
 
-- **Form Login**:
-  - Username/email: `'input[name="username"], input[name="email"], input[type="email"]'`
-  - Password: `'input[name="password"], input[type="password"]'`
-  - Submit: `'button[type="submit"], input[type="submit"]'`
-- **Form Berita**:
-  - Judul: `'input[name="title"], input[name="judul"], #title'`
-  - Konten/isi berita: `'textarea[name="content"], textarea[name="isi"], #content'`
-  - Kategori: `'select[name="category"], select[name="kategori"]'`
-  - Upload gambar `.jpg`: `'input[type="file"]'`
-  - Tombol terbitkan: `'button[type="submit"], button:has-text("Publish"), button:has-text("Terbitkan")'`
+- **Form Berita (`/berita/create`)**:
+  - Jenis Kegiatan: `select#jenis_kegiatan` (`Siaran Pers`, `Sensus dan Survey`, `Statistik Lain`)
+  - Tanggal: `input#date` (`bootstrap-datepicker`)
+  - Foto: `input#foto` (single file `.jpg`, maks 150 KB)
+  - Tab Indonesia: `input#judul_ind_get` (maks 255 karakter) & Quill `#rincian_ind` (`#rincian_ind_get`)
+  - Tab English (`#nav-eng-tab`): `input#judul_eng_get` (maks 255 karakter) & Quill `#rincian_eng` (`#rincian_eng_get`)
+  - Tags: `input#tags` (maks 100 karakter, dipisah koma)
+  - Tombol Simpan: `button#simpan`
+- **Tabel Daftar Berita (`/berita`)**:
+  - Tabel: `#sortableTable tbody tr` / endpoint AJAX `/berita/ajax-list`
 
-Setelah mengubah selector, jalankan `npm run typecheck`, `npm run build`, lalu uji koneksi melalui menu **Pengaturan -> Tes Koneksi Web BPS**.
+Setelah mengubah selector, jalankan `npm run typecheck` dan `npm test`.
 
 ### B. Troubleshooting Screenshot Error di `/logs`
 Apabila `PlaywrightBpsUploadAdapter` mendeteksi CAPTCHA, 2FA/OTP, atau selector form tidak ditemukan:
@@ -228,4 +233,7 @@ Apabila `PlaywrightBpsUploadAdapter` mendeteksi CAPTCHA, 2FA/OTP, atau selector 
 
 ## 7. Status Pengembangan & Rencana Perbaikan
 
-Daftar bug yang ditemukan serta rencana pengembangan lanjutan terdokumentasi di [`todo-tahap1.md`](todo-tahap1.md) (Tahap 1, keamanan & operasional) dan [`todo-tahap2.md`](todo-tahap2.md) (Tahap 2 auto-upload Web BPS).
+Daftar bug yang ditemukan serta rencana pengembangan terdokumentasi di:
+- [`todo-tahap1.md`](todo-tahap1.md) — Tahap 1 (Instagram sync, keamanan/RBAC, operasional & pengujian)
+- [`todo-tahap2.md`](todo-tahap2.md) — Tahap 2 (kurasi bilingual & auto-upload Web BPS)
+- [`todo-tahap2-ext.md`](todo-tahap2-ext.md) — Alternatif sinkronisasi & cek berita Web BPS via Browser Extension (`extension/`)
