@@ -214,3 +214,19 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
   - Uji bahwa konten sebelum/sama dengan `latestDate` dilewati dan hanya konten setelah `latestDate` yang masuk antrean upload extension.
 - [x] **Unit & integration test endpoint `extension-queue`, `extension-media/[id]`, dan `extension-upload-result`**
   - Uji penolakan token tidak valid (`401`), pengiriman gambar `.jpg` `<= 149 KB` dari storage lokal, serta pembaruan status `BpsPublishJob` menjadi `PUBLISHED` / `FAILED_UPLOAD`.
+
+---
+
+## 8. Peningkatan Lanjutan Tahap 2 (Kurasi, Kualitas Berita & Extension Batch)
+
+- [ ] **Batch Upload Berurutan via Browser Extension (`extension/`)**
+  - Tambahkan tombol **"Upload Semua Antrean (`> latestDate`)"** di popup extension dengan progres `1/N`, jeda aman 3–5 detik antar berita, dan navigasi otomatis tab ke `/berita/create` untuk item berikutnya setelah item sebelumnya berhasil tersimpan.
+- [ ] **Rekonsiliasi Otomatis Status `PUBLISHED` dari Tabel `/berita` Web BPS**
+  - Saat extension mengirim daftar berita terbaru dari `web-be.apps.bps.go.id/berita`, cocokkan judul/tanggal dengan job lokal (`READY_FOR_REVIEW` / `QUEUED_FOR_UPLOAD`) sehingga berita yang sudah diunggah manual langsung ditandai `PUBLISHED` di database lokal dan tidak muncul lagi di antrean.
+- [ ] **Pembersihan Gaya Bahasa Caption & Glosarium Resmi BPS (`caption-parser.ts` & `translator.service.ts`)**
+  - Bersihkan otomatis emoji dekoratif, mention `@akun`, dan teks ajakan IG (*"cek link di bio"*) saat membentuk draf berita formal BPS.
+  - Tambahkan glosarium istilah statistik BPS (*Berita Resmi Statistik*, *Indeks Harga Konsumen*, *Nilai Tukar Petani*, *Sensus Ekonomi*) agar hasil terjemahan `ID → EN` lebih baku dan konsisten.
+- [ ] **Pratinjau Thumbnail Gambar `.jpg` & Pilihan Slide di Popup Extension**
+  - Tampilkan pratinjau kecil gambar `.jpg` yang akan diunggah di popup extension saat operator memilih item antrean, sehingga operator yakin gambar yang terlampir ke `input#foto` sudah sesuai.
+- [ ] **Integrasi Auto-Auth Web BPS Jangka Panjang *(Tahap Lanjutan)***
+  - Siapkan mekanisme autentikasi server-side atau refresh sesi otomatis Web BPS apabila nantinya portal mendukung token API/service account resmi tanpa harus login manual di browser.

@@ -255,6 +255,21 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
 ## 7. Pengujian (Testing)
 
 - [x] **Unit & Integration Test Inti (`src/lib/__tests__/`)**
-  - Sudah tersedia 11 file test (`101` test lolos) yang mencakup `crypto`, `storage`, `caption-parser`, `image-processor`, `IgSyncService`, `BpsQueueService`, `PlaywrightBpsUploadAdapter`, `ig-fetcher`, `auth` RBAC, `proxy`, dan `bulk-delete`.
+  - Sudah tersedia 14 file test (`123` test lolos) yang mencakup `crypto`, `storage`, `caption-parser`, `image-processor`, `IgSyncService`, `BpsQueueService`, `PlaywrightBpsUploadAdapter`, `ig-fetcher`, `bps-berita-checker`, `bps-extension-sync`, `storage-retention`, `auth` RBAC, `proxy`, dan `bulk-delete`.
 - [ ] **Tambahkan E2E Playwright Test untuk Alur UI**
   - Tambahkan test E2E Playwright untuk alur login, sinkronisasi di `/instagram`, kurasi di `/upload-queue`, dan pengaturan di `/settings`.
+
+---
+
+## 8. Peningkatan Lanjutan Tahap 1 (Kualitas, Keandalan & UX)
+
+- [ ] **Persistensi mode tampilan `/instagram` (`localStorage`) & navigasi cepat per bulan**
+  - Simpan pilihan saklar **Standar** vs **Per Bulan (Ringkas)** di `localStorage` agar tetap bertahan saat reload, dan tambahkan bar lompat cepat (*month jump chips*) ke setiap section bulan (`Desember 2026`, `November 2026`, dst.).
+- [ ] **Tombol "Tes Sesi IG" & indikator kesehatan `ig_session_cookie`**
+  - Tambahkan tombol uji di `/settings` (memeriksa apakah `ig_session_cookie` masih aktif dan mampu memuat >12 post tanpa login wall) serta tampilkan indikator status cookie IG di halaman `/instagram`.
+- [ ] **UI "Bersihkan Storage Lama" di `/settings` & jadwal retensi otomatis**
+  - Hubungkan endpoint `POST /api/settings/cleanup-storage` ke tombol aksi di halaman `/settings` (dengan input jumlah hari retensi) serta jalankan pembersihan otomatis secara berkala melalui `src/lib/services/scheduler.ts`.
+- [ ] **Filter pencarian & badge tipe media (`IMAGE`, `CAROUSEL`, `VIDEO/REELS`) di `/instagram`**
+  - Tambahkan filter cepat berdasarkan tipe media serta badge khusus `REELS/VIDEO` agar operator mudah membedakan konten foto vs cover video.
+- [ ] **Sinkronisasi inkremental berbasis rentang tanggal (`since` / `until`)**
+  - Tambahkan mode rentang tanggal spesifik (`YYYY-MM-DD` s.d. `YYYY-MM-DD`) pada `POST /api/instagram/sync` dan UI `/instagram` agar penarikan konten tidak selalu harus satu bulan penuh.
