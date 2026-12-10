@@ -144,8 +144,11 @@ export default function BpsBeritaPage() {
   }, []);
 
   useEffect(() => {
-    void checkLatestBerita("default");
-    void fetchExtensionToken();
+    const timer = window.setTimeout(() => {
+      void checkLatestBerita("default");
+      void fetchExtensionToken();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [checkLatestBerita, fetchExtensionToken]);
 
   async function handleRegenerateToken() {

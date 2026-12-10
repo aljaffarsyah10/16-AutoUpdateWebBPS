@@ -168,7 +168,7 @@
     }
 
     simpanBtn.click();
-    await waitMs(2500);
+    await waitMs(750);
 
     var swalTitle = document.querySelector(".swal2-title");
     var swalText = document.querySelector(".swal2-html-container");
@@ -179,12 +179,20 @@
     var isErrorAlert = Boolean(
       document.querySelector(".swal2-icon-error.swal2-icon-show")
     );
+    var invalidFeedback = Array.from(
+      document.querySelectorAll(".invalid-feedback")
+    ).find(function (el) {
+      return (el.textContent || "").trim().length > 0 && el.offsetParent !== null;
+    });
 
-    if (isErrorAlert) {
+    if (isErrorAlert || invalidFeedback) {
       return {
         ok: false,
         submitted: true,
-        message: swalTextCombined.trim() || "Validasi/simpan di Web BPS gagal.",
+        message:
+          swalTextCombined.trim() ||
+          (invalidFeedback && invalidFeedback.textContent.trim()) ||
+          "Validasi/simpan di Web BPS gagal.",
       };
     }
 

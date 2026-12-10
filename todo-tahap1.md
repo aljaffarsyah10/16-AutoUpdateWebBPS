@@ -247,8 +247,8 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
   - `src/components/layout/Topbar.tsx` masih menampilkan teks statis `"Operator BPS"`. Hubungkan dengan `/api/auth/me` untuk menampilkan nama dan role user yang sedang aktif.
 - [ ] **Integrasikan Notifikasi Webhook (Telegram / WhatsApp / Email)**
   - Kirim notifikasi otomatis ketika pipeline berhasil publish, gagal upload, atau berhenti karena `NEEDS_MANUAL_ACTION` (CAPTCHA/2FA/perubahan form).
-- [ ] **Kebijakan Retensi & Pembersihan Storage**
-  - Tambahkan mekanisme pembersihan berkala untuk file `.jpg` lama atau `storage/error-screenshots/` agar kapasitas disk server tetap terkendali.
+- [x] **Kebijakan Retensi & Pembersihan Storage**
+  - Ditambahkan `cleanupOldStorageFiles()` (`src/lib/services/storage-retention.service.ts`), endpoint `POST /api/settings/cleanup-storage` (`ADMIN`), dan unit test `storage-retention.test.ts` untuk membersihkan `storage/error-screenshots/` lama.
 
 ---
 

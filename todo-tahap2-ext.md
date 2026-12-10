@@ -60,8 +60,8 @@ Dokumen ini berisi rencana implementasi **alternatif sementara tanpa auto-auth P
 
 ## 4. Pengembangan Lanjutan Tahap 2 via Extension *(Opsional Setelah Cek Berita Berjalan)*
 
-- [ ] **Auto-fill form `https://web-be.apps.bps.go.id/berita/create` dari antrean aplikasi**
-  - Extension mengambil 1 job berstatus `QUEUED_FOR_UPLOAD` dari `GET /api/upload-queue` (plus file `.jpg` dari `/api/media/[id]`), lalu mengisi `#jenis_kegiatan`, `#date`, `#foto`, `#judul_ind_get`, `#rincian_ind`, `#judul_eng_get`, `#rincian_eng`, dan `#tags` di tab Web BPS yang sudah login.
+- [x] **Auto-fill form `https://web-be.apps.bps.go.id/berita/create` dari antrean aplikasi**
+  - Extension mengambil 1 job (tanggal `> latestDate`) dari `GET /api/bps-berita/extension-queue` (plus file `.jpg` `<= 149 KB` dari `/api/bps-berita/extension-media/[id]`), lalu mengisi `#jenis_kegiatan`, `#date`, `#foto`, `#judul_ind_get`, `#rincian_ind`, `#judul_eng_get`, `#rincian_eng`, dan `#tags` di tab Web BPS yang sudah login.
 
 ---
 

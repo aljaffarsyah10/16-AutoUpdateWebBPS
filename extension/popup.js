@@ -233,14 +233,38 @@ async function handleFillCreateForm(autoSubmit) {
     const buffer = await mediaRes.arrayBuffer();
     const imageBytes = Array.from(new Uint8Array(buffer));
 
-    const fillRes = await chrome.tabs.sendMessage(activeTab.id, {
-      type: "FILL_BPS_CREATE_FORM",
-      payload: {
-        ...item,
-        imageBytes,
-        autoSubmit,
-      },
-    });
+    let fillRes = null;
+    try {
+      fillRes = await chrome.tabs.sendMessage(activeTab.id, {
+        type: "FILL_BPS_CREATE_FORM",
+        payload: {
+          ...item,
+          imageBytes,
+          autoSubmit,
+        },
+      });
+    } catch (msgErr) {
+      if (autoSubmit) {
+        const updatedTab = await chrome.tabs.get(activeTab.id).catch(() => null);
+        if (
+          updatedTab &&
+          updatedTab.url &&
+          updatedTab.url.startsWith("https://web-be.apps.bps.go.id/berita") &&
+          !updatedTab.url.includes("/berita/create")
+        ) {
+          fillRes = {
+            ok: true,
+            submitted: true,
+            publishedUrl: updatedTab.url,
+            message: "Berita berhasil disimpan dan diarahkan ke /berita.",
+          };
+        } else {
+          throw msgErr;
+        }
+      } else {
+        throw msgErr;
+      }
+    }
 
     if (!fillRes || !fillRes.ok) {
       if (autoSubmit) {
