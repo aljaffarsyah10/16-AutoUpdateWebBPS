@@ -60,7 +60,11 @@ export function parseCaption(
   const hashtags = Array.from(new Set(normalized.match(HASHTAG_REGEX) ?? []));
   const tags = formatHashtagsToTags(hashtags, maxTagsLength);
 
-  let bodyText = normalized;
+  let bodyText = normalized
+    .replace(/\p{Extended_Pictographic}+/gu, "")
+    .replace(/@[a-zA-Z0-9._]+/g, "")
+    .replace(/(?:cek|lihat|klik)?\s*link\s+(?:di|pada)\s+bio[^.\n]*\.?/gi, "")
+    .replace(/follow\s+akun\s+kami[^.\n]*\.?/gi, "");
   if (cleanHashtags) {
     bodyText = bodyText
       .replace(HASHTAG_REGEX, "")

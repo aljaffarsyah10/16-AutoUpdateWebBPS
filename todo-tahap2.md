@@ -219,14 +219,13 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
 
 ## 8. Peningkatan Lanjutan Tahap 2 (Kurasi, Kualitas Berita & Extension Batch)
 
-- [ ] **Batch Upload Berurutan via Browser Extension (`extension/`)**
-  - Tambahkan tombol **"Upload Semua Antrean (`> latestDate`)"** di popup extension dengan progres `1/N`, jeda aman 3–5 detik antar berita, dan navigasi otomatis tab ke `/berita/create` untuk item berikutnya setelah item sebelumnya berhasil tersimpan.
-- [ ] **Rekonsiliasi Otomatis Status `PUBLISHED` dari Tabel `/berita` Web BPS**
-  - Saat extension mengirim daftar berita terbaru dari `web-be.apps.bps.go.id/berita`, cocokkan judul/tanggal dengan job lokal (`READY_FOR_REVIEW` / `QUEUED_FOR_UPLOAD`) sehingga berita yang sudah diunggah manual langsung ditandai `PUBLISHED` di database lokal dan tidak muncul lagi di antrean.
-- [ ] **Pembersihan Gaya Bahasa Caption & Glosarium Resmi BPS (`caption-parser.ts` & `translator.service.ts`)**
-  - Bersihkan otomatis emoji dekoratif, mention `@akun`, dan teks ajakan IG (*"cek link di bio"*) saat membentuk draf berita formal BPS.
-  - Tambahkan glosarium istilah statistik BPS (*Berita Resmi Statistik*, *Indeks Harga Konsumen*, *Nilai Tukar Petani*, *Sensus Ekonomi*) agar hasil terjemahan `ID → EN` lebih baku dan konsisten.
-- [ ] **Pratinjau Thumbnail Gambar `.jpg` & Pilihan Slide di Popup Extension**
-  - Tampilkan pratinjau kecil gambar `.jpg` yang akan diunggah di popup extension saat operator memilih item antrean, sehingga operator yakin gambar yang terlampir ke `input#foto` sudah sesuai.
+- [x] **Batch Upload Berurutan via Browser Extension (`extension/`)**
+  - Ditambahkan tombol **"Upload Semua Antrean (`> Tanggal Terakhir`)"** di popup extension dengan progres `1/N`, jeda aman 3,5 detik antar berita, dan navigasi otomatis tab ke `/berita/create` untuk item berikutnya.
+- [x] **Rekonsiliasi Otomatis Status `PUBLISHED` dari Tabel `/berita` Web BPS**
+  - Saat extension mengirim daftar berita terbaru dari `web-be.apps.bps.go.id/berita`, job lokal yang judul dan tanggalnya cocok otomatis ditandai `PUBLISHED` di database lokal (`reconciledCount`).
+- [x] **Pembersihan Gaya Bahasa Caption & Glosarium Resmi BPS (`caption-parser.ts` & `translator.service.ts`)**
+  - Pembersihan otomatis emoji dekoratif, mention `@akun`, dan teks ajakan IG (*"link di bio"*) saat membentuk draf berita formal BPS, serta `applyBpsGlossary()` untuk istilah statistik BPS.
+- [x] **Pratinjau Thumbnail Gambar `.jpg` & Pilihan Slide di Popup Extension**
+  - Ditambahkan pratinjau thumbnail `.jpg` beserta ukuran KB & kategori di popup extension saat operator memilih item antrean.
 - [ ] **Integrasi Auto-Auth Web BPS Jangka Panjang *(Tahap Lanjutan)***
   - Siapkan mekanisme autentikasi server-side atau refresh sesi otomatis Web BPS apabila nantinya portal mendukung token API/service account resmi tanpa harus login manual di browser.

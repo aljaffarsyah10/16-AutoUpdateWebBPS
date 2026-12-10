@@ -143,12 +143,50 @@ export function groupPostsByWitaMonth<
     });
 }
 
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseWitaDateRange(
+  since: string,
+  until: string
+): { start: Date; end: Date } {
+  if (!ISO_DATE_REGEX.test(since) || !ISO_DATE_REGEX.test(until)) {
+    throw new Error("Format tanggal since/until harus YYYY-MM-DD.");
+  }
+  if (since > until) {
+    throw new Error("Tanggal 'since' tidak boleh lebih besar dari 'until'.");
+  }
+  const [sy, sm, sd] = since.split("-").map(Number);
+  const [ey, em, ed] = until.split("-").map(Number);
+  return {
+    start: new Date(Date.UTC(sy, sm - 1, sd, 0, 0, 0, 0) - WITA_OFFSET_MS),
+    end: new Date(Date.UTC(ey, em - 1, ed, 23, 59, 59, 999) - WITA_OFFSET_MS),
+  };
+}
+
+export function isDateInWitaRange(
+  date: Date,
+  since: string,
+  until: string
+): boolean {
+  const { start, end } = parseWitaDateRange(since, until);
+  const ts = date.getTime();
+  return ts >= start.getTime() && ts <= end.getTime();
+}
+
 export const IgSyncRequestSchema = z
   .object({
-    mode: z.enum(["recent", "month"]).optional(),
+    mode: z.enum(["recent", "month", "range"]).optional(),
     month: z
       .string()
       .regex(MONTH_REGEX, "Format bulan harus YYYY-MM.")
+      .optional(),
+    since: z
+      .string()
+      .regex(ISO_DATE_REGEX, "Format since harus YYYY-MM-DD.")
+      .optional(),
+    until: z
+      .string()
+      .regex(ISO_DATE_REGEX, "Format until harus YYYY-MM-DD.")
       .optional(),
     force: z.boolean().optional(),
   })
@@ -159,6 +197,21 @@ export const IgSyncRequestSchema = z
         path: ["month"],
         message: "Field month wajib diisi saat mode adalah 'month'.",
       });
+    }
+    if (val.mode === "range") {
+      if (!val.since || !val.until) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["since"],
+          message: "Field since dan until wajib diisi saat mode adalah 'range'.",
+        });
+      } else if (val.since > val.until) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["until"],
+          message: "Tanggal until harus lebih besar atau sama dengan since.",
+        });
+      }
     }
   });
 

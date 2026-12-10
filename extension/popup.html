@@ -103,6 +103,29 @@
       ul#preview li {
         margin-bottom: 4px;
       }
+      #mediaPreviewWrap {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        padding: 6px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        background: #ffffff;
+      }
+      #mediaPreview {
+        width: 44px;
+        height: 55px;
+        object-fit: cover;
+        border-radius: 4px;
+        border: 1px solid #e2e8f0;
+      }
+      #mediaPreviewMeta {
+        font-size: 11px;
+        color: #475569;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
     </style>
   </head>
   <body>
@@ -129,6 +152,11 @@
       <option value="">-- Klik Muat Antrean terlebih dahulu --</option>
     </select>
 
+    <div id="mediaPreviewWrap">
+      <img id="mediaPreview" alt="Pratinjau foto" />
+      <div id="mediaPreviewMeta"></div>
+    </div>
+
     <div class="btn-row">
       <button id="fillOnlyBtn" type="button" class="outline" disabled>
         Isi Form Saja
@@ -137,6 +165,10 @@
         Isi &amp; Simpan
       </button>
     </div>
+
+    <button id="batchUploadBtn" type="button" disabled>
+      Upload Semua Antrean (&gt; Tanggal Terakhir)
+    </button>
 
     <div id="status"></div>
     <ul id="preview"></ul>

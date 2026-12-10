@@ -94,6 +94,23 @@ async function translateViaGtx(
   return translated || null;
 }
 
+const BPS_GLOSSARY_RULES: Array<[RegExp, string]> = [
+  [/\bBerita Resmi Statistik\b/gi, "Official Statistical News"],
+  [/\bIndeks Harga Konsumen\b/gi, "Consumer Price Index"],
+  [/\bNilai Tukar Petani\b/gi, "Farmer's Terms of Trade"],
+  [/\bSensus Ekonomi\b/gi, "Economic Census"],
+  [/\bKepulauan Siau Tagulandang Biaro\b/gi, "Siau Tagulandang Biaro Islands"],
+  [/\bKepulauan Sitaro\b/gi, "Sitaro Islands"],
+];
+
+export function applyBpsGlossary(text: string): string {
+  let result = text;
+  for (const [pattern, replacement] of BPS_GLOSSARY_RULES) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
+}
+
 /**
  * Translates Indonesian news title & content into English for Web BPS bilingual form.
  */
@@ -123,7 +140,17 @@ export async function translateIdToEn(
         env.OPENAI_MODEL || "gpt-4o-mini",
         fetchFn
       );
-      if (result) return result;
+      if (result) {
+        return {
+          ...result,
+          titleEn: result.titleEn
+            ? applyBpsGlossary(result.titleEn).slice(0, 255)
+            : undefined,
+          contentEn: result.contentEn
+            ? applyBpsGlossary(result.contentEn)
+            : undefined,
+        };
+      }
     } catch {
       // Fall through to secondary translator
     }
@@ -138,8 +165,8 @@ export async function translateIdToEn(
     if (titleEn && contentEn) {
       return {
         ok: true,
-        titleEn: titleEn.slice(0, 255),
-        contentEn,
+        titleEn: applyBpsGlossary(titleEn).slice(0, 255),
+        contentEn: applyBpsGlossary(contentEn),
         provider: "gtx",
       };
     }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  formatWitaIsoDate,
   getCurrentWitaMonth,
   groupPostsByWitaMonth,
 } from "@/lib/services/month-filter";
@@ -11,6 +12,7 @@ import {
   AlertCircle,
   AlertTriangle,
   CalendarDays,
+  Film,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -43,8 +45,10 @@ import {
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "ALL" | "DOWNLOADED" | "DOWNLOADING" | "FAILED_DOWNLOAD";
-type SyncMode = "recent" | "month";
+type MediaTypeFilter = "ALL" | "IMAGE" | "CAROUSEL" | "VIDEO";
+type SyncMode = "recent" | "month" | "range";
 type ViewMode = "grid" | "monthly_compact";
+const VIEW_MODE_STORAGE_KEY = "bps_ig_view_mode";
 
 type IgPostWithPublishJob = IgPostItem & {
   publishJob?: {
@@ -85,11 +89,15 @@ export default function InstagramPage() {
   const [syncRunning, setSyncRunning] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [mediaTypeFilter, setMediaTypeFilter] =
+    useState<MediaTypeFilter>("ALL");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [syncMode, setSyncMode] = useState<SyncMode>("recent");
   const [selectedMonth, setSelectedMonth] = useState<string>("");
+  const [rangeSince, setRangeSince] = useState<string>("");
+  const [rangeUntil, setRangeUntil] = useState<string>("");
   const [forceResync, setForceResync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummaryPayload | null>(
@@ -154,7 +162,18 @@ export default function InstagramPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      const todayWita = formatWitaIsoDate(new Date());
       setSelectedMonth((prev) => prev || getCurrentWitaMonth());
+      setRangeSince((prev) => prev || `${getCurrentWitaMonth()}-01`);
+      setRangeUntil((prev) => prev || todayWita);
+      try {
+        const savedView = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+        if (savedView === "grid" || savedView === "monthly_compact") {
+          setViewMode(savedView);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
       void fetchPosts();
     }, 0);
 
@@ -162,6 +181,15 @@ export default function InstagramPage() {
       window.clearTimeout(timer);
     };
   }, [fetchPosts]);
+
+  function handleChangeViewMode(nextMode: ViewMode) {
+    setViewMode(nextMode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
 
   const hasActiveDownloads = useMemo(
     () =>
@@ -284,6 +312,12 @@ export default function InstagramPage() {
           : post.fetchStatus === (statusFilter as IgFetchStatus));
 
       if (!matchesStatus) return false;
+      if (
+        mediaTypeFilter !== "ALL" &&
+        post.mediaType !== mediaTypeFilter
+      ) {
+        return false;
+      }
       if (!query) return true;
 
       return (
@@ -294,7 +328,7 @@ export default function InstagramPage() {
         )
       );
     });
-  }, [posts, searchQuery, statusFilter]);
+  }, [posts, searchQuery, statusFilter, mediaTypeFilter]);
 
   const monthlyGroups = useMemo(
     () => groupPostsByWitaMonth(filteredPosts),
@@ -464,6 +498,20 @@ export default function InstagramPage() {
       return;
     }
 
+    if (
+      syncMode === "range" &&
+      (!/^\d{4}-\d{2}-\d{2}$/.test(rangeSince) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(rangeUntil) ||
+        rangeSince > rangeUntil)
+    ) {
+      setNotice({
+        tone: "error",
+        message:
+          "Pilih rentang tanggal yang valid (Dari <= Sampai) sebelum sinkronisasi.",
+      });
+      return;
+    }
+
     setIsSyncing(true);
     setNotice(null);
     setSyncSummary(null);
@@ -477,6 +525,8 @@ export default function InstagramPage() {
         body: JSON.stringify({
           mode: syncMode,
           month: syncMode === "month" ? selectedMonth : undefined,
+          since: syncMode === "range" ? rangeSince : undefined,
+          until: syncMode === "range" ? rangeUntil : undefined,
           force: forceResync,
         }),
       });
@@ -718,6 +768,20 @@ export default function InstagramPage() {
                 >
                   Per Bulan
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={syncMode === "range"}
+                  onClick={() => setSyncMode("range")}
+                  disabled={isSyncActive}
+                  className={
+                    syncMode === "range"
+                      ? "inline-flex items-center rounded-md bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                      : "inline-flex items-center rounded-md px-3 py-1.5 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                  }
+                >
+                  Rentang
+                </button>
               </div>
 
               {syncMode === "month" && (
@@ -729,6 +793,28 @@ export default function InstagramPage() {
                   aria-label="Pilih bulan sinkronisasi"
                   className="h-9 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 />
+              )}
+
+              {syncMode === "range" && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={rangeSince}
+                    onChange={(event) => setRangeSince(event.target.value)}
+                    disabled={isSyncActive}
+                    aria-label="Tanggal mulai sinkronisasi"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 py-1 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  />
+                  <span className="text-xs text-muted-foreground">s.d.</span>
+                  <input
+                    type="date"
+                    value={rangeUntil}
+                    onChange={(event) => setRangeUntil(event.target.value)}
+                    disabled={isSyncActive}
+                    aria-label="Tanggal akhir sinkronisasi"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 py-1 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  />
+                </div>
               )}
 
               <Button
@@ -856,38 +942,56 @@ export default function InstagramPage() {
               </div>
 
               <div
-                className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
-                role="tablist"
-                aria-label="Tampilan galeri konten Instagram"
+                className="flex items-center gap-2"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "grid"}
-                  onClick={() => setViewMode("grid")}
-                  className={
-                    viewMode === "grid"
-                      ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
-                      : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                <select
+                  value={mediaTypeFilter}
+                  onChange={(event) =>
+                    setMediaTypeFilter(event.target.value as MediaTypeFilter)
                   }
+                  aria-label="Filter tipe media"
+                  className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  <span>Standar</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "monthly_compact"}
-                  onClick={() => setViewMode("monthly_compact")}
-                  className={
-                    viewMode === "monthly_compact"
-                      ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
-                      : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
-                  }
+                  <option value="ALL">Semua Tipe</option>
+                  <option value="IMAGE">Foto</option>
+                  <option value="CAROUSEL">Carousel</option>
+                  <option value="VIDEO">Video / Reels</option>
+                </select>
+
+                <div
+                  className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+                  role="tablist"
+                  aria-label="Tampilan galeri konten Instagram"
                 >
-                  <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  <span>Per Bulan (Ringkas)</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "grid"}
+                    onClick={() => handleChangeViewMode("grid")}
+                    className={
+                      viewMode === "grid"
+                        ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                        : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                    }
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span>Standar</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === "monthly_compact"}
+                    onClick={() => handleChangeViewMode("monthly_compact")}
+                    className={
+                      viewMode === "monthly_compact"
+                        ? "inline-flex items-center gap-1.5 rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors duration-150"
+                        : "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:text-foreground"
+                    }
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span>Per Bulan (Ringkas)</span>
+                  </button>
+                </div>
               </div>
 
               {selectedIds.length > 0 && (
@@ -1059,6 +1163,27 @@ export default function InstagramPage() {
                         </div>
                       )}
 
+                      {post.mediaType === "VIDEO" && (
+                        <span
+                          className={cn(
+                            "absolute inline-flex items-center gap-1 rounded-md border border-border bg-card font-medium text-foreground",
+                            compact
+                              ? "top-2 right-2 px-1.5 py-0.5 text-[10px]"
+                              : "top-3 right-3 px-2 py-1 text-xs"
+                          )}
+                        >
+                          <Film
+                            className={cn(
+                              "text-text-secondary",
+                              compact ? "h-3 w-3" : "h-3.5 w-3.5"
+                            )}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>Video</span>
+                        </span>
+                      )}
+
                       {post.mediaCount > 1 && (
                         <span
                           className={cn(
@@ -1163,8 +1288,32 @@ export default function InstagramPage() {
               let runningIndex = 0;
               return (
                 <div className="space-y-6">
+                  {monthlyGroups.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2">
+                      <span className="mr-1 text-xs font-medium text-muted-foreground">
+                        Lompat ke bulan:
+                      </span>
+                      {monthlyGroups.map((group) => (
+                        <a
+                          key={group.monthKey}
+                          href={`#month-section-${group.monthKey}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-[#005B96] hover:bg-muted"
+                        >
+                          <span>{group.label}</span>
+                          <span className="text-[10px] text-muted-foreground tabular-nums">
+                            ({group.posts.length})
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
                   {monthlyGroups.map((group) => (
-                    <div key={group.monthKey} className="space-y-3">
+                    <div
+                      key={group.monthKey}
+                      id={`month-section-${group.monthKey}`}
+                      className="space-y-3 scroll-mt-4"
+                    >
                       <div className="flex items-center justify-between border-b border-border pb-2">
                         <div className="flex items-center gap-2">
                           <CalendarDays

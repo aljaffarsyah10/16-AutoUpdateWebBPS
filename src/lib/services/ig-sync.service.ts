@@ -13,7 +13,9 @@ import {
   formatUtcDateKey,
   formatWitaDateKey,
   isDateInMonth,
+  isDateInWitaRange,
   parseMonthRange,
+  parseWitaDateRange,
 } from "@/lib/services/month-filter";
 import {
   getSetting,
@@ -28,8 +30,10 @@ import {
 } from "@/lib/storage";
 
 export interface IgSyncOptions {
-  mode?: "recent" | "month";
+  mode?: "recent" | "month" | "range";
   month?: string;
+  since?: string;
+  until?: string;
   force?: boolean;
   skipQueueTrigger?: boolean;
 }
@@ -167,7 +171,11 @@ export class IgSyncService {
     });
 
     const modeLabel =
-      options?.mode === "month" && options.month ? ` (${options.month})` : "";
+      options?.mode === "month" && options.month
+        ? ` (${options.month})`
+        : options?.mode === "range" && options.since && options.until
+          ? ` (${options.since}..${options.until})`
+          : "";
     return {
       started: true,
       alreadyRunning: false,
@@ -182,6 +190,8 @@ export class IgSyncService {
   private async executeSync(options?: IgSyncOptions): Promise<IgSyncSummary> {
     const mode = options?.mode ?? "recent";
     const month = options?.month;
+    const since = options?.since;
+    const until = options?.until;
     const force = Boolean(options?.force);
 
     let discoveredCount = 0;
@@ -197,6 +207,13 @@ export class IgSyncService {
           );
         }
         parseMonthRange(month);
+      } else if (mode === "range") {
+        if (!since || !until) {
+          throw new Error(
+            "Parameter since dan until (YYYY-MM-DD) wajib diisi untuk mode range."
+          );
+        }
+        parseWitaDateRange(since, until);
       }
 
       const username = await this.settings.getSetting(
@@ -219,12 +236,15 @@ export class IgSyncService {
       let adapterDiag: IgFetchDiagnostics | undefined;
       const fetchOptions: IgFetchOptions & {
         month?: string;
+        since?: string;
+        until?: string;
         sessionCookie?: string;
       } = {
         username,
         limit,
         includeVideoThumbnail,
         ...(mode === "month" && month ? { month } : {}),
+        ...(mode === "range" && since && until ? { since, until } : {}),
         ...(sessionCookie ? { sessionCookie } : {}),
         onDiagnostics: (diag) => {
           adapterDiag = diag;
@@ -235,7 +255,11 @@ export class IgSyncService {
       const posts =
         mode === "month" && month
           ? fetchedPosts.filter((p) => isDateInMonth(p.publishedAt, month))
-          : fetchedPosts;
+          : mode === "range" && since && until
+            ? fetchedPosts.filter((p) =>
+                isDateInWitaRange(p.publishedAt, since, until)
+              )
+            : fetchedPosts;
 
       discoveredCount = posts.length;
       const sameDateHashCache = new Map<string, Set<string>>();

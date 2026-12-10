@@ -7,7 +7,10 @@ import {
   type IgFetchStopReason,
   type IIgFetcherAdapter,
 } from "@/lib/adapters/types";
-import { parseMonthRange } from "@/lib/services/month-filter";
+import {
+  parseMonthRange,
+  parseWitaDateRange,
+} from "@/lib/services/month-filter";
 
 type PlaywrightCookie = Parameters<BrowserContext["addCookies"]>[0][number];
 
@@ -908,7 +911,11 @@ export class PlaywrightIgFetcher implements IIgFetcherAdapter {
 
   async fetchRecentPosts(options: IgFetchOptions): Promise<IgFetchedPost[]> {
     const username = options.username.replace(/^@/, "").trim();
-    const monthRange = options.month ? parseMonthRange(options.month) : null;
+    const monthRange = options.month
+      ? parseMonthRange(options.month)
+      : options.since && options.until
+        ? parseWitaDateRange(options.since, options.until)
+        : null;
     const limit = resolveEffectiveFetchLimit(
       options.limit,
       Boolean(monthRange)

@@ -163,7 +163,12 @@ export async function handleExtensionSync(
     db?: typeof prisma;
   }
 ): Promise<
-  | { status: 200; snapshot: BpsBeritaSnapshot; message: string }
+  | {
+      status: 200;
+      snapshot: BpsBeritaSnapshot;
+      reconciledCount: number;
+      message: string;
+    }
   | { status: 400 | 401; code: string; message: string; details?: unknown }
 > {
   const db = deps?.db ?? prisma;
@@ -200,16 +205,57 @@ export async function handleExtensionSync(
 
   await saveBpsBeritaSnapshot(snapshot, deps?.snapshotPath);
 
+  let reconciledCount = 0;
+  try {
+    const candidates = await db.bpsPublishJob.findMany({
+      where: {
+        uploadStatus: {
+          in: ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"],
+        },
+      },
+      include: {
+        igPost: { select: { publishedAt: true } },
+      },
+      take: 100,
+    });
+
+    const remoteTitleDateKeys = new Set(
+      top3.map(
+        (item) =>
+          `${item.judul.trim().toLowerCase()}__${item.tanggal.trim().slice(0, 10)}`
+      )
+    );
+
+    for (const job of candidates) {
+      const jobDate = formatWitaIsoDate(job.newsDate ?? job.igPost.publishedAt);
+      const key = `${job.editedTitle.trim().toLowerCase()}__${jobDate}`;
+      if (remoteTitleDateKeys.has(key)) {
+        await db.bpsPublishJob.update({
+          where: { id: job.id },
+          data: {
+            uploadStatus: "PUBLISHED",
+            bpsPublishedUrl: snapshot.sourceUrl,
+            errorMessage: null,
+          },
+        });
+        reconciledCount += 1;
+      }
+    }
+  } catch {
+    // Do not fail snapshot sync if reconciliation query is unavailable
+  }
+
   await db.activityLog.create({
     data: {
       stage: "STAGE_2",
       action: "SYNC_BPS_BERITA_EXTENSION",
       status: "SUCCESS",
-      message: `Extension mengirim ${top3.length} berita terakhir Web BPS (tanggal terbaru: ${latestDate ?? "-"}).`,
+      message: `Extension mengirim ${top3.length} berita terakhir Web BPS (tanggal terbaru: ${latestDate ?? "-"}, rekonsiliasi: ${reconciledCount}).`,
       metadataJson: JSON.stringify({
         sourceUrl: snapshot.sourceUrl,
         latestDate: snapshot.latestDate,
         count: top3.length,
+        reconciledCount,
         syncedAt: snapshot.syncedAt,
       }),
     },
@@ -218,7 +264,8 @@ export async function handleExtensionSync(
   return {
     status: 200,
     snapshot,
-    message: `Berhasil menyimpan ${top3.length} berita terakhir dari Browser Extension.`,
+    reconciledCount,
+    message: `Berhasil menyimpan ${top3.length} berita terakhir dari Browser Extension${reconciledCount > 0 ? ` (${reconciledCount} job lokal otomatis ditandai PUBLISHED)` : ""}.`,
   };
 }
 
@@ -480,7 +527,6 @@ export async function handleExtensionUploadResult(
             bpsPublishedUrl:
               parsed.data.bpsPublishedUrl ??
               "https://web-be.apps.bps.go.id/berita",
-            publishedAt: new Date(),
             errorMessage: null,
           }
         : {

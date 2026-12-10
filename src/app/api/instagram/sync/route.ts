@@ -31,6 +31,8 @@ export async function POST(request: Request) {
     const summary = await igSyncService.startSyncInBackground({
       mode: parsed.data.mode,
       month: parsed.data.month,
+      since: parsed.data.since,
+      until: parsed.data.until,
       force: parsed.data.force,
     });
     return apiOk(summary);

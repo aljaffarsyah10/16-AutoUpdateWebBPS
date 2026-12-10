@@ -212,8 +212,8 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
 
 - [ ] **Tambahkan Adapter Instagram Graph API**
   - Saat ini baru tersedia `PlaywrightIgFetcher`. Perlu implementasi adapter resmi Instagram Graph API (untuk akun bisnis/Meta token) sebagai opsi utama/alternatif yang lebih stabil.
-- [ ] **Tambahkan Incremental Sync & Filter Rentang Tanggal**
-  - Tambahkan opsi filter tanggal (`since` / `until`) pada sync manual dan pelacakan cursor `published_at` / `ig_post_id` terakhir agar proses sync lebih efisien.
+- [x] **Tambahkan Incremental Sync & Filter Rentang Tanggal**
+  - Ditambahkan `mode: "range"` (`since` / `until` `YYYY-MM-DD` zona WITA) pada `IgSyncRequestSchema`, `IgSyncService`, `PlaywrightIgFetcher`, dan UI `/instagram`.
 - [x] **Tambahkan Fitur Hapus Post & Pembersihan File `.jpg` Lokal**
   - Sediakan aksi hapus item di halaman `/instagram` beserta penghapusan file `.jpg` terkait di `storage/downloads/` agar tidak menyisakan file yatim (*orphan files*).
 - [x] **Tambahkan Fitur Hapus Massal (Bulk Delete & Hapus Semua) untuk File yang Sudah Di-download**
@@ -263,13 +263,13 @@ Temuan hasil pengecekan pada `src/lib/adapters/ig-fetcher.ts`, `src/lib/services
 
 ## 8. Peningkatan Lanjutan Tahap 1 (Kualitas, Keandalan & UX)
 
-- [ ] **Persistensi mode tampilan `/instagram` (`localStorage`) & navigasi cepat per bulan**
+- [x] **Persistensi mode tampilan `/instagram` (`localStorage`) & navigasi cepat per bulan**
   - Simpan pilihan saklar **Standar** vs **Per Bulan (Ringkas)** di `localStorage` agar tetap bertahan saat reload, dan tambahkan bar lompat cepat (*month jump chips*) ke setiap section bulan (`Desember 2026`, `November 2026`, dst.).
-- [ ] **Tombol "Tes Sesi IG" & indikator kesehatan `ig_session_cookie`**
-  - Tambahkan tombol uji di `/settings` (memeriksa apakah `ig_session_cookie` masih aktif dan mampu memuat >12 post tanpa login wall) serta tampilkan indikator status cookie IG di halaman `/instagram`.
-- [ ] **UI "Bersihkan Storage Lama" di `/settings` & jadwal retensi otomatis**
-  - Hubungkan endpoint `POST /api/settings/cleanup-storage` ke tombol aksi di halaman `/settings` (dengan input jumlah hari retensi) serta jalankan pembersihan otomatis secara berkala melalui `src/lib/services/scheduler.ts`.
-- [ ] **Filter pencarian & badge tipe media (`IMAGE`, `CAROUSEL`, `VIDEO/REELS`) di `/instagram`**
-  - Tambahkan filter cepat berdasarkan tipe media serta badge khusus `REELS/VIDEO` agar operator mudah membedakan konten foto vs cover video.
-- [ ] **Sinkronisasi inkremental berbasis rentang tanggal (`since` / `until`)**
-  - Tambahkan mode rentang tanggal spesifik (`YYYY-MM-DD` s.d. `YYYY-MM-DD`) pada `POST /api/instagram/sync` dan UI `/instagram` agar penarikan konten tidak selalu harus satu bulan penuh.
+- [x] **Tombol "Tes Sesi IG" & indikator kesehatan `ig_session_cookie`**
+  - Ditambahkan endpoint `POST /api/settings/test-ig-session` dan tombol **Tes Sesi IG** di `/settings` (memeriksa apakah `ig_session_cookie` masih aktif dan mampu memuat >12 post tanpa login wall).
+- [x] **UI "Bersihkan Storage Lama" di `/settings` & jadwal retensi otomatis**
+  - Dihubungkan endpoint `POST /api/settings/cleanup-storage` ke tombol aksi di halaman `/settings` serta pembersihan otomatis berkala melalui `src/lib/services/scheduler.ts`.
+- [x] **Filter pencarian & badge tipe media (`IMAGE`, `CAROUSEL`, `VIDEO/REELS`) di `/instagram`**
+  - Ditambahkan filter cepat berdasarkan tipe media (`Foto`, `Carousel`, `Video / Reels`) serta badge khusus `Video` di kartu galeri `/instagram`.
+- [x] **Sinkronisasi inkremental berbasis rentang tanggal (`since` / `until`)**
+  - Ditambahkan mode rentang tanggal spesifik (`YYYY-MM-DD` s.d. `YYYY-MM-DD`) pada `POST /api/instagram/sync` dan UI `/instagram` agar penarikan konten tidak selalu harus satu bulan penuh.

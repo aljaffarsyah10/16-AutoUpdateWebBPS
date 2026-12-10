@@ -2,6 +2,7 @@ import cron, { type ScheduledTask } from "node-cron";
 import { prisma } from "@/lib/prisma";
 import { igSyncService } from "@/lib/services/ig-sync.service";
 import { bpsQueueService } from "@/lib/services/bps-queue.service";
+import { cleanupOldStorageFiles } from "@/lib/services/storage-retention.service";
 import { getSetting, getSettingBoolean } from "@/lib/services/settings.service";
 
 const globalForScheduler = globalThis as unknown as {
@@ -25,6 +26,8 @@ export async function runScheduledPipeline(): Promise<void> {
   if (publishMode === "FULL_AUTO") {
     await bpsQueueService.processQueue();
   }
+
+  await cleanupOldStorageFiles({ maxAgeDays: 30 }).catch(() => undefined);
 }
 
 export async function reloadScheduler(): Promise<{

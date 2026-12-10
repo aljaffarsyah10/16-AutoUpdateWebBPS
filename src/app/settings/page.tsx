@@ -94,6 +94,8 @@ export default function SettingsPage() {
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [hasBpsSession, setHasBpsSession] = useState(false);
   const [isResettingSession, setIsResettingSession] = useState(false);
+  const [isTestingIgSession, setIsTestingIgSession] = useState(false);
+  const [isCleaningStorage, setIsCleaningStorage] = useState(false);
   const [notice, setNotice] = useState<{
     tone: "success" | "error";
     message: string;
@@ -463,6 +465,47 @@ export default function SettingsPage() {
                     : "Masukkan session cookie Instagram jika diperlukan"
                 }
               />
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isLoading || isTestingIgSession}
+                  onClick={async () => {
+                    setIsTestingIgSession(true);
+                    setNotice(null);
+                    try {
+                      const res = await fetch("/api/settings/test-ig-session", {
+                        method: "POST",
+                      });
+                      const json = (await res.json().catch(() => null)) as
+                        | ApiResponse<{ ok: boolean; message: string }>
+                        | null;
+                      if (!res.ok || !json?.success) {
+                        setNotice({
+                          tone: "error",
+                          message:
+                            json && !json.success
+                              ? json.error.message
+                              : "Gagal menguji sesi Instagram.",
+                        });
+                      } else {
+                        setNotice({
+                          tone: json.data.ok ? "success" : "error",
+                          message: json.data.message,
+                        });
+                      }
+                    } finally {
+                      setIsTestingIgSession(false);
+                    }
+                  }}
+                >
+                  {isTestingIgSession ? "Menguji Sesi IG..." : "Tes Sesi IG"}
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Memverifikasi apakah cookie tersimpan mampu memuat &gt;12 post Instagram.
+                </span>
+              </div>
             </div>
           </div>
         </section>
@@ -874,6 +917,57 @@ export default function SettingsPage() {
                 Contoh: <span className="font-mono">0 */6 * * *</span> (setiap 6 jam) atau{" "}
                 <span className="font-mono">0 8,16 * * *</span> (pukul 08:00 dan 16:00).
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Retensi &amp; Pembersihan Storage
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Hapus file di <code className="font-mono">storage/error-screenshots/</code> yang lebih lama dari 30 hari.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isLoading || isCleaningStorage}
+                onClick={async () => {
+                  setIsCleaningStorage(true);
+                  setNotice(null);
+                  try {
+                    const res = await fetch("/api/settings/cleanup-storage", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ maxAgeDays: 30 }),
+                    });
+                    const json = (await res.json().catch(() => null)) as
+                      | ApiResponse<{ message: string }>
+                      | null;
+                    if (!res.ok || !json?.success) {
+                      setNotice({
+                        tone: "error",
+                        message:
+                          json && !json.success
+                            ? json.error.message
+                            : "Gagal membersihkan storage.",
+                      });
+                    } else {
+                      setNotice({
+                        tone: "success",
+                        message: json.data.message,
+                      });
+                    }
+                  } finally {
+                    setIsCleaningStorage(false);
+                  }
+                }}
+              >
+                {isCleaningStorage
+                  ? "Membersihkan..."
+                  : "Bersihkan Screenshot Error Lama"}
+              </Button>
             </div>
           </div>
         </section>

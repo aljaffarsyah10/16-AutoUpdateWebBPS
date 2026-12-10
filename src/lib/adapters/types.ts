@@ -34,6 +34,8 @@ export interface IgFetchOptions {
   limit: number;
   includeVideoThumbnail: boolean;
   month?: string;
+  since?: string;
+  until?: string;
   sessionCookie?: string;
   onDiagnostics?: (diag: IgFetchDiagnostics) => void;
 }
