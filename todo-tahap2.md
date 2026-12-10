@@ -165,3 +165,52 @@ Temuan lanjutan dari kondisi `/upload-queue` (`src/app/upload-queue/page.tsx`) d
 ### 6.4 Pengujian Fitur Upload Per Konten & Upload Sekaligus
 - [x] **Unit & integration test untuk `bulk-upload`, `upload-now`, dan `cancel` antrean**
   - Uji validasi payload `bulk-upload`, urutan eksekusi sequential, pre-flight check file hilang, serta pembaruan status ke `PUBLISHED` / `FAILED_UPLOAD`.
+
+---
+
+## 7. Upload Konten Setelah Tanggal Terakhir Web BPS via Browser Extension
+
+Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah diperoleh (disimpan di snapshot extension), hanya konten **setelah tanggal tersebut** yang perlu diunggah ke Web BPS menggunakan **Browser Extension** (`extension/`) dan gambar `.jpg` yang sudah tersedia di `storage/downloads/`.
+
+### 7.1 Filter Tanggal Batas (*Cutoff Date*) & Penandaan Konten Baru
+- [ ] **Buat helper pembanding tanggal konten terhadap `latestDate` Web BPS (`src/lib/services/bps-extension-sync.service.ts` / `month-filter.ts`)**
+  - Konversi `IgPost.publishedAt` / `BpsPublishJob.newsDate` ke format `YYYY-MM-DD` zona waktu WITA (`UTC+8`) dan bandingkan dengan `latestDate` dari snapshot `bps-berita-snapshot.json`.
+  - Saring hanya konten dengan tanggal `> latestDate` (setelah tanggal berita terakhir di Web BPS) agar berita yang sudah terbit tidak terunggah ulang.
+- [ ] **Tampilkan daftar konten kandidat (setelah `latestDate`) di `/bps-berita` & `/upload-queue`**
+  - Di halaman `/bps-berita` dan `/upload-queue`, tampilkan indikator/badge **"Setelah Tanggal Web BPS (`> <latestDate>`)"** beserta jumlah konten yang belum tayang di Web BPS.
+  - Sediakan tombol **"Siapkan Antrean Setelah `<latestDate>`"** untuk otomatis melengkapi terjemahan `ID → EN` dan menandai job siap dikirim oleh extension.
+
+### 7.2 Backend Pengiriman Antrean & Gambar `.jpg` Storage untuk Extension
+- [ ] **Buat endpoint `GET /api/bps-berita/extension-queue` (`src/app/api/bps-berita/extension-queue/route.ts`)**
+  - Autentikasi menggunakan header `x-extension-token` + CORS untuk origin extension.
+  - Kembalikan daftar job (`QUEUED_FOR_UPLOAD` / `READY_FOR_REVIEW`) yang tanggalnya `> latestDate` (urutan terlama ke terbaru atau sesuai pilihan), lengkap dengan `jobId`, `category`, `newsDate`, `editedTitle`, `editedContent`, `editedTitleEn`, `editedContentEn`, `tags`, `primaryMediaFileId`, dan `primaryFileName`.
+  - Jalankan auto-translate `ID → EN` otomatis bila `editedTitleEn`/`editedContentEn` masih kosong.
+- [ ] **Buat endpoint `GET /api/bps-berita/extension-media/[id]` (`src/app/api/bps-berita/extension-media/[id]/route.ts`)**
+  - Autentikasi menggunakan header `x-extension-token` + CORS untuk origin extension (karena content script di tab `web-be.apps.bps.go.id` tidak membawa cookie login lokal `bps_session`).
+  - Baca file `.jpg` dari `storage/downloads/` menggunakan `resolveStoragePath()`, pastikan ukurannya `<= 149 KB` lewat `ensureUploadableJpgWithinLimit()` (kompres ulang otomatis jika > 149 KB), lalu kirim dengan `Content-Type: image/jpeg`.
+- [ ] **Buat endpoint `POST /api/bps-berita/extension-upload-result` (`src/app/api/bps-berita/extension-upload-result/route.ts`)**
+  - Autentikasi `x-extension-token` + validasi Zod `{ jobId, status: "PUBLISHED" | "FAILED_UPLOAD", bpsPublishedUrl?, errorMessage? }`.
+  - Perbarui status `BpsPublishJob` di database dan catat ke `ActivityLog` (`STAGE_2`, `UPLOAD_BPS_EXTENSION`).
+
+### 7.3 Content Script Auto-Fill & Upload `/berita/create` di Extension (`extension/`)
+- [ ] **Tambahkan content script `extension/content-create.js` untuk `https://web-be.apps.bps.go.id/berita/create*`**
+  - Daftarkan di `extension/manifest.json` (`matches: ["https://web-be.apps.bps.go.id/berita/create*"]`).
+  - Terima payload job + `ArrayBuffer`/base64 gambar `.jpg` dari popup/background extension, bentuk objek `File` (`new File([blob], fileName, { type: "image/jpeg" })`), dan masukkan ke `input#foto` memakai `DataTransfer` + `dispatchEvent(new Event("change", { bubbles: true }))`.
+  - Isi seluruh field sesuai `note.md`:
+    - `select#jenis_kegiatan` + event `change`
+    - `input#date` (`YYYY-MM-DD`) + event `change` / `changeDate`
+    - Tab Indonesia: `input#judul_ind_get`, editor Quill `#rincian_ind .ql-editor`, dan hidden input `#rincian_ind_get`
+    - Klik `#nav-eng-tab`, lalu isi `input#judul_eng_get`, editor Quill `#rincian_eng .ql-editor`, dan hidden input `#rincian_eng_get`
+    - `input#tags`
+  - Sediakan 2 mode eksekusi:
+    1. **Isi Form Saja (Preview)**: mengisi semua field + foto agar operator bisa memeriksa langsung di browser sebelum klik Simpan manual.
+    2. **Isi & Klik Simpan (`#simpan`)**: mengisi semua field + klik `button#simpan`, mendeteksi alert sukses SweetAlert2 / redirect ke `/berita`, lalu melapor ke `POST /api/bps-berita/extension-upload-result`.
+- [ ] **Perbarui UI Popup Extension (`extension/popup.html` & `extension/popup.js`)**
+  - Tambahkan daftar/antrean konten yang tanggalnya `> latestDate` dari `GET /api/bps-berita/extension-queue`.
+  - Tambahkan tombol **"Isi Form `/berita/create`"** dan **"Upload Otomatis"** untuk 1 konten terpilih (beserta status progres & hasil upload).
+
+### 7.4 Pengujian (Test-First)
+- [ ] **Unit test filter tanggal `> latestDate` (zona waktu WITA `UTC+8`)**
+  - Uji bahwa konten sebelum/sama dengan `latestDate` dilewati dan hanya konten setelah `latestDate` yang masuk antrean upload extension.
+- [ ] **Unit & integration test endpoint `extension-queue`, `extension-media/[id]`, dan `extension-upload-result`**
+  - Uji penolakan token tidak valid (`401`), pengiriman gambar `.jpg` `<= 149 KB` dari storage lokal, serta pembaruan status `BpsPublishJob` menjadi `PUBLISHED` / `FAILED_UPLOAD`.
