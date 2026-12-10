@@ -5,10 +5,15 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Newspaper,
+  Puzzle,
   RefreshCw,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -33,6 +38,7 @@ interface BpsBeritaRow {
 interface BpsBeritaCheckPayload {
   ok: boolean;
   needsLogin: boolean;
+  sourceType?: "EXTENSION" | "PLAYWRIGHT";
   sourceUrl: string;
   checkedAt: string;
   latestDate: string | null;
@@ -63,45 +69,100 @@ export default function BpsBeritaPage() {
   const [isOpeningSession, setIsOpeningSession] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [extensionToken, setExtensionToken] = useState<string>("");
+  const [showToken, setShowToken] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [isRegeneratingToken, setIsRegeneratingToken] = useState(false);
 
-  const checkLatestBerita = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
+  const checkLatestBerita = useCallback(
+    async (mode: "default" | "playwright" = "default") => {
+      setIsLoading(true);
+      setErrorMessage(null);
 
+      try {
+        const endpoint =
+          mode === "playwright"
+            ? "/api/bps-berita/latest?source=playwright"
+            : "/api/bps-berita/latest";
+        const response = await fetch(endpoint, {
+          cache: "no-store",
+        });
+
+        if (response.status === 401) {
+          router.replace("/login");
+          return;
+        }
+
+        const payload = (await response
+          .json()
+          .catch(() => null)) as ApiResponse<BpsBeritaCheckPayload> | null;
+
+        if (!response.ok || !payload?.success) {
+          setErrorMessage(
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal memeriksa tabel berita Web BPS."
+          );
+          return;
+        }
+
+        setData(payload.data);
+      } catch {
+        setErrorMessage("Tidak dapat terhubung ke server.");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [router]
+  );
+
+  const fetchExtensionToken = useCallback(async () => {
     try {
-      const response = await fetch("/api/bps-berita/latest", {
+      const response = await fetch("/api/bps-berita/extension-token", {
         cache: "no-store",
       });
-
-      if (response.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
+      if (!response.ok) return;
       const payload = (await response
         .json()
-        .catch(() => null)) as ApiResponse<BpsBeritaCheckPayload> | null;
-
-      if (!response.ok || !payload?.success) {
-        setErrorMessage(
-          payload && !payload.success
-            ? payload.error.message
-            : "Gagal memeriksa tabel berita Web BPS."
-        );
-        return;
+        .catch(() => null)) as ApiResponse<{ token: string }> | null;
+      if (payload?.success) {
+        setExtensionToken(payload.data.token);
       }
-
-      setData(payload.data);
     } catch {
-      setErrorMessage("Tidak dapat terhubung ke server.");
-    } finally {
-      setIsLoading(false);
+      // Ignore token fetch errors on initial load
     }
-  }, [router]);
+  }, []);
 
   useEffect(() => {
-    void checkLatestBerita();
-  }, [checkLatestBerita]);
+    void checkLatestBerita("default");
+    void fetchExtensionToken();
+  }, [checkLatestBerita, fetchExtensionToken]);
+
+  async function handleRegenerateToken() {
+    if (isRegeneratingToken) return;
+    setIsRegeneratingToken(true);
+    try {
+      const response = await fetch("/api/bps-berita/extension-token", {
+        method: "POST",
+      });
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ token: string }> | null;
+      if (response.ok && payload?.success) {
+        setExtensionToken(payload.data.token);
+        setSessionNotice("Extension Token baru berhasil dibuat.");
+      }
+    } finally {
+      setIsRegeneratingToken(false);
+    }
+  }
+
+  async function handleCopyToken() {
+    if (!extensionToken) return;
+    await navigator.clipboard.writeText(extensionToken).catch(() => undefined);
+    setCopiedToken(true);
+    window.setTimeout(() => setCopiedToken(false), 2000);
+  }
 
   async function handleInteractiveLogin() {
     if (isOpeningSession) return;
@@ -141,7 +202,7 @@ export default function BpsBeritaPage() {
       }
 
       setSessionNotice(payload.data.message);
-      await checkLatestBerita();
+      await checkLatestBerita("playwright");
     } catch {
       setErrorMessage("Gagal terhubung ke server saat menyimpan sesi Web BPS.");
     } finally {
@@ -180,7 +241,7 @@ export default function BpsBeritaPage() {
                 </span>
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>{" "}
-              untuk mengecek tanggal berita terakhir yang sudah terbit.
+              via Browser Extension atau sesi Playwright tersimpan.
             </p>
           </div>
 
@@ -195,14 +256,14 @@ export default function BpsBeritaPage() {
               <KeyRound className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
               <span>
                 {isOpeningSession
-                  ? "Menunggu Login di Browser..."
-                  : "Login Web BPS (Simpan Sesi)"}
+                  ? "Menunggu Login..."
+                  : "Login Playwright (Opsional)"}
               </span>
             </Button>
 
             <Button
               type="button"
-              onClick={() => void checkLatestBerita()}
+              onClick={() => void checkLatestBerita("default")}
               disabled={isLoading || isOpeningSession}
               className="gap-2 bg-[#005B96] text-white hover:bg-[#004a7a]"
             >
@@ -211,7 +272,7 @@ export default function BpsBeritaPage() {
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
-              <span>{isLoading ? "Memeriksa..." : "Cek 3 Berita Terakhir"}</span>
+              <span>{isLoading ? "Memuat..." : "Muat Ulang Data"}</span>
             </Button>
           </div>
         </section>
@@ -253,22 +314,108 @@ export default function BpsBeritaPage() {
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <CheckCircle2 className="h-4 w-4 text-[#005B96]" strokeWidth={1.5} aria-hidden="true" />
-              <span>Status Sesi Web BPS</span>
+              <span>Sumber &amp; Sinkronisasi Terakhir</span>
             </div>
             <p className="mt-2 text-xl font-semibold text-foreground">
-              {data?.session.hasSession
-                ? data.needsLogin
-                  ? "Sesi Kedaluwarsa"
-                  : "Tersimpan"
-                : isLoading
-                  ? "Memeriksa..."
-                  : "Belum Ada Sesi"}
+              {data?.sourceType === "EXTENSION"
+                ? data.items.length > 0
+                  ? "Browser Extension"
+                  : "Menunggu Extension"
+                : data?.session.hasSession
+                  ? "Playwright Session"
+                  : isLoading
+                    ? "Memeriksa..."
+                    : "Belum Ada Data"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
               {data?.checkedAt
                 ? `Dicek: ${formatIndoDate(data.checkedAt)}`
                 : "Menunggu pengecekan"}
             </p>
+          </div>
+        </section>
+
+        {/* Browser Extension Setup & Token */}
+        <section className="rounded-xl border border-border bg-card p-4">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <Puzzle className="h-4 w-4 text-[#005B96]" strokeWidth={1.5} aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Sinkronisasi via Browser Extension (Chrome / Edge)
+                </h3>
+              </div>
+              <ol className="list-decimal space-y-0.5 pl-4 text-xs text-muted-foreground">
+                <li>
+                  Buka <code className="font-mono text-foreground">chrome://extensions</code> → aktifkan{" "}
+                  <strong>Developer mode</strong> → klik <strong>Load unpacked</strong> → pilih folder{" "}
+                  <code className="font-mono text-foreground">extension/</code>.
+                </li>
+                <li>
+                  Login manual ke{" "}
+                  <code className="font-mono text-foreground">https://web-be.apps.bps.go.id/berita</code>{" "}
+                  di browser Anda.
+                </li>
+                <li>
+                  Buka popup extension <strong>BPS Sitaro Sync Helper</strong>, tempel{" "}
+                  <strong>Extension Token</strong> di samping, lalu klik{" "}
+                  <strong>Ambil &amp; Kirim 3 Berita Terakhir</strong>.
+                </li>
+              </ol>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-1.5 rounded-lg border border-input bg-background px-3 py-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Token:
+                </span>
+                <code className="font-mono text-xs text-foreground">
+                  {extensionToken
+                    ? showToken
+                      ? extensionToken
+                      : `${extensionToken.slice(0, 6)}••••••••${extensionToken.slice(-4)}`
+                    : "Memuat..."}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => setShowToken((prev) => !prev)}
+                  aria-label={showToken ? "Sembunyikan token" : "Tampilkan token"}
+                  className="ml-1 text-muted-foreground hover:text-foreground"
+                >
+                  {showToken ? (
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyToken()}
+                disabled={!extensionToken}
+                className="gap-1.5"
+              >
+                {copiedToken ? (
+                  <Check className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{copiedToken ? "Tersalin" : "Salin Token"}</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleRegenerateToken()}
+                disabled={isRegeneratingToken}
+              >
+                {isRegeneratingToken ? "Membuat..." : "Buat Token Baru"}
+              </Button>
+            </div>
           </div>
         </section>
 
@@ -317,7 +464,7 @@ export default function BpsBeritaPage() {
                 <TableRow>
                   <TableCell colSpan={4} className="py-8 text-center text-xs text-muted-foreground">
                     {data?.needsLogin
-                      ? "Belum ada data karena sesi Web BPS belum login. Klik 'Login Web BPS (Simpan Sesi)' untuk login sekali."
+                      ? "Belum ada data. Gunakan Browser Extension BPS Sitaro Sync Helper pada tab web-be.apps.bps.go.id/berita yang sudah login, lalu klik Muat Ulang Data."
                       : "Belum ada data berita yang dapat ditampilkan."}
                   </TableCell>
                 </TableRow>

@@ -3,15 +3,19 @@ import { requireAuth } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api-response";
 import { fetchLatestBpsBerita } from "@/lib/adapters/bps-berita-checker";
 import { getBpsSessionStatus } from "@/lib/adapters/bps-uploader";
+import { readBpsBeritaSnapshot } from "@/lib/services/bps-extension-sync.service";
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireAuth();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const [remoteResult, sessionStatus, latestIgPost, latestPublishedJob] =
+    const url = new URL(request.url);
+    const sourceParam = url.searchParams.get("source");
+
+    const [snapshot, sessionStatus, latestIgPost, latestPublishedJob] =
       await Promise.all([
-        fetchLatestBpsBerita({ limit: 3 }),
+        readBpsBeritaSnapshot(),
         getBpsSessionStatus(),
         prisma.igPost.findFirst({
           where: { fetchStatus: "DOWNLOADED" },
@@ -33,8 +37,48 @@ export async function GET() {
         }),
       ]);
 
+    if (sourceParam !== "playwright" && snapshot && snapshot.items.length > 0) {
+      return apiOk({
+        ok: true,
+        needsLogin: false,
+        sourceType: "EXTENSION" as const,
+        sourceUrl: snapshot.sourceUrl,
+        checkedAt: snapshot.syncedAt,
+        latestDate: snapshot.latestDate,
+        items: snapshot.items,
+        message: `Menampilkan ${snapshot.items.length} berita terakhir dari Browser Extension (disinkronkan ${snapshot.syncedAt}).`,
+        session: sessionStatus,
+        localReference: {
+          latestIgPost,
+          latestPublishedJob,
+        },
+      });
+    }
+
+    if (sourceParam !== "playwright" && !sessionStatus.hasSession) {
+      return apiOk({
+        ok: false,
+        needsLogin: true,
+        sourceType: "EXTENSION" as const,
+        sourceUrl: "https://web-be.apps.bps.go.id/berita",
+        checkedAt: new Date().toISOString(),
+        latestDate: null,
+        items: [],
+        message:
+          "Belum ada data dari Browser Extension. Buka https://web-be.apps.bps.go.id/berita di browser yang sudah login lalu klik 'Ambil & Kirim 3 Berita' di popup extension.",
+        session: sessionStatus,
+        localReference: {
+          latestIgPost,
+          latestPublishedJob,
+        },
+      });
+    }
+
+    const remoteResult = await fetchLatestBpsBerita({ limit: 3 });
+
     return apiOk({
       ...remoteResult,
+      sourceType: "PLAYWRIGHT" as const,
       session: sessionStatus,
       localReference: {
         latestIgPost,
