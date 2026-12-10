@@ -35,6 +35,15 @@ interface BpsBeritaRow {
   tanggal: string;
 }
 
+interface CandidateAfterCutoff {
+  jobId: string;
+  shortcode: string;
+  title: string;
+  category: string;
+  newsDate: string;
+  uploadStatus: string;
+}
+
 interface BpsBeritaCheckPayload {
   ok: boolean;
   needsLogin: boolean;
@@ -43,6 +52,7 @@ interface BpsBeritaCheckPayload {
   checkedAt: string;
   latestDate: string | null;
   items: BpsBeritaRow[];
+  candidatesAfterCutoff?: CandidateAfterCutoff[];
   message: string;
   session: {
     hasSession: boolean;
@@ -482,6 +492,63 @@ export default function BpsBeritaPage() {
                     </TableCell>
                     <TableCell className="font-mono text-xs tabular-nums">
                       {row.tanggal}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </section>
+
+        {/* Candidates After Cutoff Date */}
+        <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Konten Siap Upload (Setelah Tanggal {data?.latestDate ?? "-"})
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Daftar konten lokal yang lebih baru dari berita terakhir Web BPS dan siap diisi oleh Browser Extension di halaman{" "}
+                <code className="font-mono text-foreground">/berita/create</code>.
+              </p>
+            </div>
+            <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+              {data?.candidatesAfterCutoff?.length ?? 0} konten
+            </span>
+          </div>
+
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-32">Tanggal</TableHead>
+                <TableHead className="w-40">Kategori</TableHead>
+                <TableHead>Judul Konten</TableHead>
+                <TableHead className="w-36">Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!data?.candidatesAfterCutoff || data.candidatesAfterCutoff.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="py-6 text-center text-xs text-muted-foreground">
+                    {data?.latestDate
+                      ? `Tidak ada konten baru setelah tanggal ${data.latestDate}.`
+                      : "Sinkronkan 3 berita terakhir terlebih dahulu untuk menentukan batas tanggal."}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                data.candidatesAfterCutoff.map((cand) => (
+                  <TableRow key={cand.jobId}>
+                    <TableCell className="font-mono text-xs tabular-nums">
+                      {cand.newsDate}
+                    </TableCell>
+                    <TableCell className="text-xs font-medium">
+                      {cand.category}
+                    </TableCell>
+                    <TableCell className="text-sm font-medium text-foreground">
+                      {cand.title}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {cand.uploadStatus}
                     </TableCell>
                   </TableRow>
                 ))

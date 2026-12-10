@@ -67,6 +67,24 @@ export function getCurrentWitaMonth(date: Date = new Date()): string {
   return `${year}-${month}`;
 }
 
+export function formatWitaIsoDate(date: Date): string {
+  const witaDate = new Date(date.getTime() + WITA_OFFSET_MS);
+  const year = witaDate.getUTCFullYear();
+  const month = String(witaDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(witaDate.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function isDateAfterWitaCutoff(
+  date: Date,
+  cutoffDate: string | null | undefined
+): boolean {
+  if (!cutoffDate) return true;
+  const normalized = cutoffDate.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return true;
+  return formatWitaIsoDate(date) > normalized;
+}
+
 const INDO_MONTH_NAMES = [
   "Januari",
   "Februari",

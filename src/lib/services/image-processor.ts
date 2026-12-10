@@ -29,19 +29,15 @@ function hasJpegMagicBytes(buffer: Buffer): boolean {
   );
 }
 
-/**
- * Converts any image buffer (WebP, PNG, HEIC, JPEG) to a validated `.jpg` file
- * on local storage with adaptive width & quality <= maxSizeKb (default < 150 KB).
- */
-export async function processImageToJpg(
+export async function compressJpgBufferToLimit(
   inputBuffer: Buffer,
-  options: ProcessImageOptions
-): Promise<ProcessedJpgResult> {
+  maxSizeKb = 149
+): Promise<{ buffer: Buffer; width: number; height: number }> {
   if (!inputBuffer || inputBuffer.length === 0) {
     throw new Error("Input image buffer is empty.");
   }
 
-  const maxSizeBytes = (options.maxSizeKb ?? 149) * 1024;
+  const maxSizeBytes = maxSizeKb * 1024;
   const attempts: Array<{ width: number; quality: number }> = [
     { width: 1600, quality: 85 },
     { width: 1600, quality: 75 },
@@ -85,6 +81,22 @@ export async function processImageToJpg(
   if (!hasJpegMagicBytes(outputBuffer)) {
     throw new Error("Output buffer failed JPEG magic-byte verification.");
   }
+
+  return { buffer: outputBuffer, width, height };
+}
+
+/**
+ * Converts any image buffer (WebP, PNG, HEIC, JPEG) to a validated `.jpg` file
+ * on local storage with adaptive width & quality <= maxSizeKb (default < 150 KB).
+ */
+export async function processImageToJpg(
+  inputBuffer: Buffer,
+  options: ProcessImageOptions
+): Promise<ProcessedJpgResult> {
+  const { buffer: outputBuffer, width, height } = await compressJpgBufferToLimit(
+    inputBuffer,
+    options.maxSizeKb ?? 149
+  );
 
   const { fileName, relativePath } = buildIgJpgStoragePath(
     options.publishedAt,

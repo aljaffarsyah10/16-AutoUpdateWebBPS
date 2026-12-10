@@ -6,10 +6,42 @@ import { prisma } from "@/lib/prisma";
 import { encryptSecret } from "@/lib/crypto";
 import { getSetting } from "@/lib/services/settings.service";
 import { resolveStoragePath } from "@/lib/storage";
+import {
+  BPS_ACTIVITY_CATEGORIES,
+  type BpsActivityCategory,
+} from "@/lib/adapters/types";
 import type { BpsBeritaRow } from "@/lib/adapters/bps-berita-checker";
+import { compressJpgBufferToLimit } from "@/lib/services/image-processor";
+import {
+  formatWitaIsoDate,
+  isDateAfterWitaCutoff,
+} from "@/lib/services/month-filter";
+import { translateIdToEn } from "@/lib/services/translator.service";
 
 const EXTENSION_TOKEN_KEY = "bps_extension_token";
 const SNAPSHOT_REL_PATH = "sessions/bps-berita-snapshot.json";
+const MAX_EXTENSION_PHOTO_BYTES = 149 * 1024;
+
+export function buildExtensionCorsHeaders(
+  origin: string | null,
+  methods = "GET, POST, OPTIONS"
+): Record<string, string> {
+  const allowOrigin =
+    origin &&
+    (origin.startsWith("chrome-extension://") ||
+      origin.startsWith("moz-extension://") ||
+      origin.startsWith("edge-extension://") ||
+      origin.startsWith("http://localhost") ||
+      origin.startsWith("http://127.0.0.1"))
+      ? origin
+      : "*";
+
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": methods,
+    "Access-Control-Allow-Headers": "Content-Type, x-extension-token",
+  };
+}
 
 export const ExtensionBeritaItemSchema = z.object({
   no: z.string().trim().min(1).max(20),
@@ -187,5 +219,292 @@ export async function handleExtensionSync(
     status: 200,
     snapshot,
     message: `Berhasil menyimpan ${top3.length} berita terakhir dari Browser Extension.`,
+  };
+}
+
+function normalizeBpsCategory(category: string): BpsActivityCategory {
+  if ((BPS_ACTIVITY_CATEGORIES as readonly string[]).includes(category)) {
+    return category as BpsActivityCategory;
+  }
+  return "Statistik Lain";
+}
+
+export interface ExtensionUploadQueueItem {
+  jobId: string;
+  shortcode: string;
+  category: BpsActivityCategory;
+  newsDate: string;
+  title: string;
+  content: string;
+  titleEn: string;
+  contentEn: string;
+  tags: string;
+  uploadStatus: string;
+  primaryMediaFileId: string;
+  primaryFileName: string;
+}
+
+export async function getExtensionUploadQueue(
+  input: { providedToken: string },
+  deps?: {
+    expectedToken?: string;
+    snapshot?: BpsBeritaSnapshot | null;
+    db?: typeof prisma;
+    translateFn?: typeof translateIdToEn;
+  }
+): Promise<
+  | {
+      status: 200;
+      cutoffDate: string | null;
+      items: ExtensionUploadQueueItem[];
+    }
+  | { status: 401; code: string; message: string }
+> {
+  const db = deps?.db ?? prisma;
+  const expectedToken =
+    deps?.expectedToken ?? (await getOrCreateExtensionToken(db));
+
+  if (!verifyExtensionTokenValue(input.providedToken, expectedToken)) {
+    return {
+      status: 401,
+      code: "UNAUTHORIZED_EXTENSION",
+      message: "Token extension tidak valid atau tidak cocok.",
+    };
+  }
+
+  const snapshot =
+    deps?.snapshot !== undefined
+      ? deps.snapshot
+      : await readBpsBeritaSnapshot();
+  const cutoffDate = snapshot?.latestDate ?? null;
+  const translateFn = deps?.translateFn ?? translateIdToEn;
+
+  const jobs = await db.bpsPublishJob.findMany({
+    where: {
+      uploadStatus: {
+        in: ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"],
+      },
+    },
+    include: {
+      igPost: {
+        include: {
+          mediaFiles: {
+            orderBy: { slideIndex: "asc" },
+          },
+        },
+      },
+    },
+    orderBy: [{ newsDate: "asc" }, { createdAt: "asc" }],
+    take: 50,
+  });
+
+  const items: ExtensionUploadQueueItem[] = [];
+
+  for (const job of jobs) {
+    const effectiveDate = job.newsDate ?? job.igPost.publishedAt;
+    if (!isDateAfterWitaCutoff(effectiveDate, cutoffDate)) {
+      continue;
+    }
+
+    const primaryMedia =
+      job.igPost.mediaFiles.find((mf) => mf.isPrimary) ??
+      job.igPost.mediaFiles[0];
+    if (!primaryMedia) {
+      continue;
+    }
+
+    let titleEn = job.editedTitleEn?.trim() || "";
+    let contentEn = job.editedContentEn?.trim() || "";
+    if (!titleEn || !contentEn) {
+      const translated = await translateFn({
+        title: job.editedTitle,
+        content: job.editedContent,
+      }).catch(() => ({ ok: false as const, titleEn: "", contentEn: "" }));
+      if (translated.ok) {
+        if (!titleEn && translated.titleEn) titleEn = translated.titleEn;
+        if (!contentEn && translated.contentEn) contentEn = translated.contentEn;
+        if (titleEn && contentEn) {
+          await db.bpsPublishJob
+            .update({
+              where: { id: job.id },
+              data: { editedTitleEn: titleEn, editedContentEn: contentEn },
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+
+    items.push({
+      jobId: job.id,
+      shortcode: job.igPost.shortcode,
+      category: normalizeBpsCategory(job.category),
+      newsDate: formatWitaIsoDate(effectiveDate),
+      title: job.editedTitle.slice(0, 255),
+      content: job.editedContent,
+      titleEn: (titleEn || job.editedTitle).slice(0, 255),
+      contentEn: contentEn || job.editedContent,
+      tags: (job.tags ?? "").slice(0, 100),
+      uploadStatus: job.uploadStatus,
+      primaryMediaFileId: primaryMedia.id,
+      primaryFileName: primaryMedia.fileName,
+    });
+  }
+
+  return {
+    status: 200,
+    cutoffDate,
+    items,
+  };
+}
+
+export async function readExtensionMediaBuffer(
+  input: { providedToken: string; mediaFileId: string },
+  deps?: {
+    expectedToken?: string;
+    db?: typeof prisma;
+    resolvePathFn?: typeof resolveStoragePath;
+  }
+): Promise<
+  | { status: 200; buffer: Buffer; fileName: string }
+  | { status: 401 | 404; code: string; message: string }
+> {
+  const db = deps?.db ?? prisma;
+  const expectedToken =
+    deps?.expectedToken ?? (await getOrCreateExtensionToken(db));
+
+  if (!verifyExtensionTokenValue(input.providedToken, expectedToken)) {
+    return {
+      status: 401,
+      code: "UNAUTHORIZED_EXTENSION",
+      message: "Token extension tidak valid atau tidak cocok.",
+    };
+  }
+
+  const media = await db.igMediaFile.findUnique({
+    where: { id: input.mediaFileId },
+    select: { id: true, fileName: true, filePath: true },
+  });
+
+  if (!media) {
+    return {
+      status: 404,
+      code: "NOT_FOUND",
+      message: "File media tidak ditemukan.",
+    };
+  }
+
+  const resolveFn = deps?.resolvePathFn ?? resolveStoragePath;
+  const absPath = resolveFn(media.filePath);
+
+  let rawBuffer: Buffer;
+  try {
+    rawBuffer = await fs.readFile(absPath);
+  } catch {
+    return {
+      status: 404,
+      code: "FILE_MISSING",
+      message: "Berkas gambar fisik tidak ditemukan di storage.",
+    };
+  }
+
+  let finalBuffer = rawBuffer;
+  if (rawBuffer.byteLength > MAX_EXTENSION_PHOTO_BYTES) {
+    const compressed = await compressJpgBufferToLimit(rawBuffer, 149);
+    finalBuffer = compressed.buffer;
+  }
+
+  return {
+    status: 200,
+    buffer: finalBuffer,
+    fileName: media.fileName,
+  };
+}
+
+export const ExtensionUploadResultSchema = z.object({
+  jobId: z.string().trim().min(1),
+  status: z.enum(["PUBLISHED", "FAILED_UPLOAD"]),
+  bpsPublishedUrl: z.string().trim().url().optional().nullable(),
+  errorMessage: z.string().trim().max(500).optional().nullable(),
+});
+
+export async function handleExtensionUploadResult(
+  input: { providedToken: string; body: unknown },
+  deps?: {
+    expectedToken?: string;
+    db?: typeof prisma;
+  }
+): Promise<
+  | { status: 200; message: string }
+  | { status: 400 | 401 | 404; code: string; message: string; details?: unknown }
+> {
+  const db = deps?.db ?? prisma;
+  const expectedToken =
+    deps?.expectedToken ?? (await getOrCreateExtensionToken(db));
+
+  if (!verifyExtensionTokenValue(input.providedToken, expectedToken)) {
+    return {
+      status: 401,
+      code: "UNAUTHORIZED_EXTENSION",
+      message: "Token extension tidak valid atau tidak cocok.",
+    };
+  }
+
+  const parsed = ExtensionUploadResultSchema.safeParse(input.body);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      code: "VALIDATION_ERROR",
+      message: "Payload hasil upload extension tidak valid.",
+      details: parsed.error.flatten(),
+    };
+  }
+
+  const existing = await db.bpsPublishJob.findUnique({
+    where: { id: parsed.data.jobId },
+    select: { id: true },
+  });
+  if (!existing) {
+    return {
+      status: 404,
+      code: "NOT_FOUND",
+      message: "Job upload tidak ditemukan.",
+    };
+  }
+
+  await db.bpsPublishJob.update({
+    where: { id: parsed.data.jobId },
+    data: {
+      uploadStatus: parsed.data.status,
+      ...(parsed.data.status === "PUBLISHED"
+        ? {
+            bpsPublishedUrl:
+              parsed.data.bpsPublishedUrl ??
+              "https://web-be.apps.bps.go.id/berita",
+            publishedAt: new Date(),
+            errorMessage: null,
+          }
+        : {
+            errorMessage:
+              parsed.data.errorMessage ?? "Upload melalui extension gagal.",
+          }),
+    },
+  });
+
+  await db.activityLog.create({
+    data: {
+      stage: "STAGE_2",
+      action: "UPLOAD_BPS_EXTENSION",
+      status: parsed.data.status === "PUBLISHED" ? "SUCCESS" : "FAILED",
+      message:
+        parsed.data.status === "PUBLISHED"
+          ? `Job ${parsed.data.jobId} berhasil diunggah ke Web BPS via Browser Extension.`
+          : `Job ${parsed.data.jobId} gagal diunggah via Browser Extension: ${parsed.data.errorMessage ?? "-"}`,
+      metadataJson: JSON.stringify(parsed.data),
+    },
+  });
+
+  return {
+    status: 200,
+    message: "Status hasil upload dari extension berhasil disimpan.",
   };
 }

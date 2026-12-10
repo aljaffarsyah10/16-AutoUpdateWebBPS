@@ -1,36 +1,21 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-response";
-import { handleExtensionSync } from "@/lib/services/bps-extension-sync.service";
-
-function buildExtensionCorsHeaders(origin: string | null): HeadersInit {
-  const allowOrigin =
-    origin &&
-    (origin.startsWith("chrome-extension://") ||
-      origin.startsWith("moz-extension://") ||
-      origin.startsWith("edge-extension://") ||
-      origin.startsWith("http://localhost") ||
-      origin.startsWith("http://127.0.0.1"))
-      ? origin
-      : "*";
-
-  return {
-    "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, x-extension-token",
-  };
-}
+import {
+  buildExtensionCorsHeaders,
+  handleExtensionSync,
+} from "@/lib/services/bps-extension-sync.service";
 
 export async function OPTIONS(request: Request) {
   const origin = request.headers.get("origin");
   return new NextResponse(null, {
     status: 204,
-    headers: buildExtensionCorsHeaders(origin),
+    headers: buildExtensionCorsHeaders(origin, "POST, OPTIONS"),
   });
 }
 
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
-  const corsHeaders = buildExtensionCorsHeaders(origin);
+  const corsHeaders = buildExtensionCorsHeaders(origin, "POST, OPTIONS");
 
   let body: unknown;
   try {

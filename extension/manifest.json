@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "BPS Sitaro Sync Helper",
-  "version": "1.0.0",
-  "description": "Mengambil 3 berita terakhir dari web-be.apps.bps.go.id/berita dan mengirimkannya ke aplikasi BPS Sitaro Sync.",
+  "version": "1.1.0",
+  "description": "Mengambil 3 berita terakhir dari web-be.apps.bps.go.id/berita dan mengisi/mengunggah berita setelah tanggal tersebut ke /berita/create.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "https://web-be.apps.bps.go.id/*",
@@ -17,6 +17,11 @@
     {
       "matches": ["https://web-be.apps.bps.go.id/berita*"],
       "js": ["berita-parser.js", "content-berita.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://web-be.apps.bps.go.id/berita/create*"],
+      "js": ["content-create.js"],
       "run_at": "document_idle"
     }
   ]

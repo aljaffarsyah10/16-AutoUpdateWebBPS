@@ -6,7 +6,7 @@
     <title>BPS Sitaro Sync Helper</title>
     <style>
       body {
-        width: 340px;
+        width: 360px;
         margin: 0;
         padding: 14px;
         font-family: system-ui, -apple-system, sans-serif;
@@ -19,8 +19,15 @@
         font-size: 14px;
         color: #005b96;
       }
+      h2 {
+        margin: 12px 0 6px;
+        font-size: 12px;
+        color: #0f172a;
+        border-top: 1px solid #e2e8f0;
+        padding-top: 10px;
+      }
       p.sub {
-        margin: 0 0 12px;
+        margin: 0 0 10px;
         color: #475569;
         line-height: 1.4;
       }
@@ -30,18 +37,19 @@
         font-weight: 600;
         color: #334155;
       }
-      input {
+      input, select {
         width: 100%;
         box-sizing: border-box;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
         padding: 7px 9px;
         border: 1px solid #cbd5e1;
         border-radius: 6px;
         font-size: 12px;
+        background: #ffffff;
       }
       button {
         width: 100%;
-        padding: 9px 12px;
+        padding: 8px 12px;
         border: none;
         border-radius: 6px;
         background: #005b96;
@@ -49,13 +57,27 @@
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        margin-bottom: 6px;
+      }
+      button.secondary {
+        background: #0f172a;
+      }
+      button.outline {
+        background: #ffffff;
+        color: #0f172a;
+        border: 1px solid #cbd5e1;
       }
       button:disabled {
         opacity: 0.6;
         cursor: not-allowed;
       }
+      .btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
       #status {
-        margin-top: 10px;
+        margin-top: 8px;
         padding: 8px;
         border-radius: 6px;
         display: none;
@@ -86,7 +108,7 @@
   <body>
     <h1>BPS Sitaro Sync Helper</h1>
     <p class="sub">
-      Buka <strong>web-be.apps.bps.go.id/berita</strong> yang sudah login, lalu klik tombol di bawah.
+      Sinkronisasi berita terakhir &amp; upload konten setelah tanggal terakhir Web BPS.
     </p>
 
     <label for="appUrl">URL Aplikasi Lokal</label>
@@ -95,7 +117,26 @@
     <label for="extToken">Extension Token (dari menu Berita Web BPS)</label>
     <input id="extToken" type="password" placeholder="Tempel token extension" />
 
-    <button id="syncBtn" type="button">Ambil &amp; Kirim 3 Berita Terakhir</button>
+    <button id="syncBtn" type="button">1. Ambil &amp; Kirim 3 Berita Terakhir</button>
+
+    <h2>2. Upload Konten Baru (&gt; Tanggal Terakhir)</h2>
+    <button id="loadQueueBtn" type="button" class="outline">
+      Muat Antrean Setelah Tanggal Terakhir
+    </button>
+
+    <label for="queueSelect">Pilih Konten Siap Upload</label>
+    <select id="queueSelect">
+      <option value="">-- Klik Muat Antrean terlebih dahulu --</option>
+    </select>
+
+    <div class="btn-row">
+      <button id="fillOnlyBtn" type="button" class="outline" disabled>
+        Isi Form Saja
+      </button>
+      <button id="fillSubmitBtn" type="button" class="secondary" disabled>
+        Isi &amp; Simpan
+      </button>
+    </div>
 
     <div id="status"></div>
     <ul id="preview"></ul>
