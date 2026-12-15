@@ -258,3 +258,18 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
 - [x] **Unit test untuk pengisian `newsDate`, reset status ke `READY_FOR_REVIEW`, dan pembacaan API key translator dari `SystemSetting`**
 - [ ] **Uji End-to-End langsung ke `https://web-be.apps.bps.go.id/berita/create` via Browser Extension**
   - Uji 1 konten nyata (mode `Isi Form Saja` lalu `Isi & Simpan`), pastikan gambar `.jpg <= 149 KB` terunggah, status berubah menjadi `PUBLISHED`, dan tabel `/bps-berita` terupdate.
+
+---
+
+## 10. Penyempurnaan Kurasi Massal, Validasi & Extension Lanjutan
+
+- [ ] **Tombol "Auto-Terjemahkan Semua Kosong" di `/upload-queue`**
+  - Sediakan aksi batch di header `/upload-queue` (`POST /api/upload-queue/translate-missing`) untuk menerjemahkan seluruh job yang `editedTitleEn`/`editedContentEn`-nya masih kosong sekaligus (memanfaatkan `GEMINI_API_KEY` / `OPENAI_API_KEY` dari `/settings` atau fallback), lengkap dengan progres `1/N`.
+- [ ] **Pemilihan Slide Carousel Langsung di Popup Browser Extension (`extension/`)**
+  - Sertakan daftar seluruh slide `mediaFiles` pada `GET /api/bps-berita/extension-queue` untuk post `CAROUSEL`, lalu tampilkan pemilih slide (`Slide 1`, `Slide 2`, dst.) beserta pratinjau thumbnail-nya di popup extension.
+- [ ] **Deteksi Duplikasi Judul & Peringatan Pra-Upload di Extension**
+  - Sebelum mengisi atau mengirim form `/berita/create`, bandingkan judul & tanggal dengan daftar berita di `bps-berita-snapshot.json` (atau `/berita/ajax-list`) dan tampilkan peringatan jika berita serupa sudah terbit di Web BPS.
+- [ ] **Penjagaan Panjang Karakter Ketat (`<= 255` Judul, `<= 100` Tags) di `content-create.js`**
+  - Pastikan `content-create.js` memotong aman judul (`<= 255` karakter) dan tags (`<= 100` karakter, tanpa koma menggantung di akhir) agar tidak ditolak validasi `berita-create.js`.
+- [ ] **Ringkasan Statistik Upload Extension vs Playwright di `/bps-berita` & `/dashboard`**
+  - Tampilkan jumlah berita yang berhasil diunggah lewat Extension maupun Playwright serta tautan cepat ke log `UPLOAD_BPS_EXTENSION` di `/logs`.
