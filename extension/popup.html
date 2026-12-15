@@ -76,6 +76,26 @@
         grid-template-columns: 1fr 1fr;
         gap: 6px;
       }
+      .check-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 8px;
+      }
+      .check-label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        font-weight: 500;
+        font-size: 11px;
+        color: #475569;
+        cursor: pointer;
+      }
+      .check-label input {
+        width: auto;
+        margin: 0;
+      }
       #status {
         margin-top: 8px;
         padding: 8px;
@@ -143,6 +163,16 @@
     <button id="syncBtn" type="button">1. Ambil &amp; Kirim 3 Berita Terakhir</button>
 
     <h2>2. Upload Konten Baru (&gt; Tanggal Terakhir)</h2>
+    <div class="check-row">
+      <label class="check-label">
+        <input id="includePublishedCheck" type="checkbox" />
+        <span>Sertakan yang sudah PUBLISHED</span>
+      </label>
+      <label class="check-label">
+        <input id="ignoreCutoffCheck" type="checkbox" />
+        <span>Semua tanggal (abaikan batas tanggal terakhir)</span>
+      </label>
+    </div>
     <button id="loadQueueBtn" type="button" class="outline">
       Muat Antrean Setelah Tanggal Terakhir
     </button>

@@ -22,8 +22,15 @@ export async function GET(request: Request) {
   );
 
   try {
+    const url = new URL(request.url);
+    const includePublished = url.searchParams.get("includePublished") === "1";
+    const ignoreCutoff = url.searchParams.get("ignoreCutoff") === "1";
     const providedToken = request.headers.get("x-extension-token") ?? "";
-    const result = await getExtensionUploadQueue({ providedToken });
+    const result = await getExtensionUploadQueue({
+      providedToken,
+      includePublished,
+      ignoreCutoff,
+    });
 
     if (result.status !== 200) {
       return NextResponse.json(

@@ -3,6 +3,8 @@ const extTokenInput = document.getElementById("extToken");
 const syncBtn = document.getElementById("syncBtn");
 const loadQueueBtn = document.getElementById("loadQueueBtn");
 const queueSelect = document.getElementById("queueSelect");
+const includePublishedCheck = document.getElementById("includePublishedCheck");
+const ignoreCutoffCheck = document.getElementById("ignoreCutoffCheck");
 const fillOnlyBtn = document.getElementById("fillOnlyBtn");
 const fillSubmitBtn = document.getElementById("fillSubmitBtn");
 const batchUploadBtn = document.getElementById("batchUploadBtn");
@@ -140,9 +142,20 @@ loadQueueBtn.addEventListener("click", async () => {
   setStatus(true, "Memuat antrean konten setelah tanggal terakhir...");
 
   try {
-    const response = await fetch(`${appUrl}/api/bps-berita/extension-queue`, {
-      headers: { "x-extension-token": extToken },
-    });
+    const params = new URLSearchParams();
+    if (includePublishedCheck && includePublishedCheck.checked) {
+      params.set("includePublished", "1");
+    }
+    if (ignoreCutoffCheck && ignoreCutoffCheck.checked) {
+      params.set("ignoreCutoff", "1");
+    }
+    const qs = params.toString();
+    const response = await fetch(
+      `${appUrl}/api/bps-berita/extension-queue${qs ? `?${qs}` : ""}`,
+      {
+        headers: { "x-extension-token": extToken },
+      }
+    );
     const payload = await response.json().catch(() => null);
 
     if (!response.ok || !payload || !payload.success) {
@@ -158,27 +171,31 @@ loadQueueBtn.addEventListener("click", async () => {
     queueSelect.innerHTML = "";
 
     if (loadedQueueItems.length === 0) {
+      queueSelect.disabled = true;
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = `Tidak ada konten baru setelah ${payload.data.cutoffDate || "-"}`;
+      opt.textContent = `Tidak ada antrean baru setelah ${payload.data.cutoffDate || "-"}`;
       queueSelect.appendChild(opt);
       fillOnlyBtn.disabled = true;
       fillSubmitBtn.disabled = true;
       batchUploadBtn.disabled = true;
       mediaPreviewWrap.style.display = "none";
       setStatus(
-        true,
-        `Tidak ada antrean baru setelah tanggal ${payload.data.cutoffDate || "-"}.`
+        false,
+        `0 antrean belum terbit setelah ${payload.data.cutoffDate || "-"}. Centang "Sertakan yang sudah PUBLISHED" atau "Semua tanggal" jika ingin memilih ulang.`
       );
       return;
     }
 
+    queueSelect.disabled = false;
     for (const item of loadedQueueItems) {
       const opt = document.createElement("option");
       opt.value = item.jobId;
-      opt.textContent = `[${item.newsDate}] ${item.title.slice(0, 48)}`;
+      const statusTag = item.uploadStatus === "PUBLISHED" ? " [TERBIT]" : "";
+      opt.textContent = `[${item.newsDate}]${statusTag} ${item.title.slice(0, 44)}`;
       queueSelect.appendChild(opt);
     }
+    queueSelect.selectedIndex = 0;
 
     fillOnlyBtn.disabled = false;
     fillSubmitBtn.disabled = false;

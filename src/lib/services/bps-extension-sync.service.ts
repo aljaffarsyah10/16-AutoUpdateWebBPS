@@ -292,7 +292,11 @@ export interface ExtensionUploadQueueItem {
 }
 
 export async function getExtensionUploadQueue(
-  input: { providedToken: string },
+  input: {
+    providedToken: string;
+    includePublished?: boolean;
+    ignoreCutoff?: boolean;
+  },
   deps?: {
     expectedToken?: string;
     snapshot?: BpsBeritaSnapshot | null;
@@ -323,13 +327,20 @@ export async function getExtensionUploadQueue(
     deps?.snapshot !== undefined
       ? deps.snapshot
       : await readBpsBeritaSnapshot();
-  const cutoffDate = snapshot?.latestDate ?? null;
+  const cutoffDate = input.ignoreCutoff ? null : (snapshot?.latestDate ?? null);
   const translateFn = deps?.translateFn ?? translateIdToEn;
+
+  const statuses: Array<
+    "READY_FOR_REVIEW" | "QUEUED_FOR_UPLOAD" | "FAILED_UPLOAD" | "PUBLISHED"
+  > = ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"];
+  if (input.includePublished) {
+    statuses.push("PUBLISHED");
+  }
 
   const jobs = await db.bpsPublishJob.findMany({
     where: {
       uploadStatus: {
-        in: ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"],
+        in: statuses,
       },
     },
     include: {
@@ -341,13 +352,19 @@ export async function getExtensionUploadQueue(
         },
       },
     },
-    orderBy: [{ newsDate: "asc" }, { createdAt: "asc" }],
-    take: 50,
+    orderBy: [{ createdAt: "desc" }],
+    take: 200,
+  });
+
+  const sortedJobs = [...jobs].sort((a, b) => {
+    const aTime = (a.newsDate ?? a.igPost.publishedAt).getTime();
+    const bTime = (b.newsDate ?? b.igPost.publishedAt).getTime();
+    return aTime - bTime;
   });
 
   const items: ExtensionUploadQueueItem[] = [];
 
-  for (const job of jobs) {
+  for (const job of sortedJobs) {
     const effectiveDate = job.newsDate ?? job.igPost.publishedAt;
     if (!isDateAfterWitaCutoff(effectiveDate, cutoffDate)) {
       continue;
