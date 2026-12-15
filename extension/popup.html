@@ -146,6 +146,19 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      #duplicateWarn {
+        display: none;
+        margin-bottom: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: #fef3c7;
+        color: #92400e;
+        border: 1px solid #fcd34d;
+        font-size: 11px;
+      }
+      #slideSelectWrap {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -184,6 +197,15 @@
     <select id="queueSelect">
       <option value="">-- Klik Muat Antrean terlebih dahulu --</option>
     </select>
+
+    <div id="duplicateWarn">
+      Peringatan: Judul yang sama sudah terdeteksi di tabel berita Web BPS!
+    </div>
+
+    <div id="slideSelectWrap">
+      <label for="slideSelect">Pilih Slide Gambar Carousel</label>
+      <select id="slideSelect"></select>
+    </div>
 
     <div id="mediaPreviewWrap">
       <img id="mediaPreview" alt="Pratinjau foto" />

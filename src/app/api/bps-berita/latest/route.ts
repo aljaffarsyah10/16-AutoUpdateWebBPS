@@ -3,7 +3,10 @@ import { requireAuth } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api-response";
 import { fetchLatestBpsBerita } from "@/lib/adapters/bps-berita-checker";
 import { getBpsSessionStatus } from "@/lib/adapters/bps-uploader";
-import { readBpsBeritaSnapshot } from "@/lib/services/bps-extension-sync.service";
+import {
+  getBpsUploadChannelStats,
+  readBpsBeritaSnapshot,
+} from "@/lib/services/bps-extension-sync.service";
 import {
   formatWitaIsoDate,
   isDateAfterWitaCutoff,
@@ -17,7 +20,14 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const sourceParam = url.searchParams.get("source");
 
-    const [snapshot, sessionStatus, latestIgPost, latestPublishedJob, pendingJobs] =
+    const [
+      snapshot,
+      sessionStatus,
+      latestIgPost,
+      latestPublishedJob,
+      pendingJobs,
+      uploadStats,
+    ] =
       await Promise.all([
         readBpsBeritaSnapshot(),
         getBpsSessionStatus(),
@@ -53,6 +63,7 @@ export async function GET(request: Request) {
           orderBy: [{ newsDate: "asc" }, { createdAt: "asc" }],
           take: 50,
         }),
+        getBpsUploadChannelStats(),
       ]);
 
     const buildCandidates = (cutoffDate: string | null) =>
@@ -82,6 +93,7 @@ export async function GET(request: Request) {
         latestDate: snapshot.latestDate,
         items: snapshot.items,
         candidatesAfterCutoff: buildCandidates(snapshot.latestDate),
+        uploadStats,
         message: `Menampilkan ${snapshot.items.length} berita terakhir dari Browser Extension (disinkronkan ${snapshot.syncedAt}).`,
         session: sessionStatus,
         localReference: {
@@ -101,6 +113,7 @@ export async function GET(request: Request) {
         latestDate: null,
         items: [],
         candidatesAfterCutoff: [],
+        uploadStats,
         message:
           "Belum ada data dari Browser Extension. Buka https://web-be.apps.bps.go.id/berita di browser yang sudah login lalu klik 'Ambil & Kirim 3 Berita' di popup extension.",
         session: sessionStatus,
@@ -117,6 +130,7 @@ export async function GET(request: Request) {
       ...remoteResult,
       sourceType: "PLAYWRIGHT" as const,
       candidatesAfterCutoff: buildCandidates(remoteResult.latestDate),
+      uploadStats,
       session: sessionStatus,
       localReference: {
         latestIgPost,

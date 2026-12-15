@@ -276,6 +276,13 @@ function normalizeBpsCategory(category: string): BpsActivityCategory {
   return "Statistik Lain";
 }
 
+export interface ExtensionMediaSlide {
+  id: string;
+  slideIndex: number;
+  fileName: string;
+  isPrimary: boolean;
+}
+
 export interface ExtensionUploadQueueItem {
   jobId: string;
   shortcode: string;
@@ -289,6 +296,8 @@ export interface ExtensionUploadQueueItem {
   uploadStatus: string;
   primaryMediaFileId: string;
   primaryFileName: string;
+  mediaSlides: ExtensionMediaSlide[];
+  duplicateWarning: boolean;
 }
 
 export async function getExtensionUploadQueue(
@@ -367,6 +376,9 @@ export async function getExtensionUploadQueue(
   });
 
   const items: ExtensionUploadQueueItem[] = [];
+  const snapshotTitles = new Set(
+    (snapshot?.items ?? []).map((item) => item.judul.trim().toLowerCase())
+  );
 
   for (const job of sortedJobs) {
     const effectiveDate = job.newsDate ?? job.igPost.publishedAt;
@@ -402,6 +414,18 @@ export async function getExtensionUploadQueue(
       }
     }
 
+    const mediaSlides: ExtensionMediaSlide[] = job.igPost.mediaFiles.map(
+      (mf, idx) => ({
+        id: mf.id,
+        slideIndex: typeof mf.slideIndex === "number" ? mf.slideIndex : idx,
+        fileName: mf.fileName,
+        isPrimary: Boolean(mf.isPrimary),
+      })
+    );
+    const duplicateWarning = snapshotTitles.has(
+      job.editedTitle.trim().toLowerCase()
+    );
+
     items.push({
       jobId: job.id,
       shortcode: job.igPost.shortcode,
@@ -415,6 +439,8 @@ export async function getExtensionUploadQueue(
       uploadStatus: job.uploadStatus,
       primaryMediaFileId: primaryMedia.id,
       primaryFileName: primaryMedia.fileName,
+      mediaSlides,
+      duplicateWarning,
     });
   }
 
@@ -644,5 +670,89 @@ export async function resetJobToReadyForReview(
   return {
     status: 200,
     message: "Konten dikembalikan ke status Perlu Review.",
+  };
+}
+
+export async function translateMissingJobs(
+  db: typeof prisma = prisma,
+  translateFn: typeof translateIdToEn = translateIdToEn
+): Promise<{
+  totalMissing: number;
+  translatedCount: number;
+  usedFallbackCount: number;
+}> {
+  const jobs = await db.bpsPublishJob.findMany({
+    where: {
+      uploadStatus: {
+        in: ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"],
+      },
+    },
+    select: {
+      id: true,
+      editedTitle: true,
+      editedContent: true,
+      editedTitleEn: true,
+      editedContentEn: true,
+    },
+    take: 100,
+  });
+
+  const missingJobs = jobs.filter(
+    (j) => !j.editedTitleEn?.trim() || !j.editedContentEn?.trim()
+  );
+
+  let translatedCount = 0;
+  let usedFallbackCount = 0;
+
+  for (const job of missingJobs) {
+    const res = await translateFn({
+      title: job.editedTitle,
+      content: job.editedContent,
+    }).catch(() => ({ ok: false as const, titleEn: "", contentEn: "", provider: undefined }));
+
+    if (res.ok && res.titleEn && res.contentEn) {
+      await db.bpsPublishJob.update({
+        where: { id: job.id },
+        data: {
+          editedTitleEn: job.editedTitleEn?.trim() || res.titleEn,
+          editedContentEn: job.editedContentEn?.trim() || res.contentEn,
+        },
+      });
+      translatedCount += 1;
+      if (res.provider === "offline_fallback") {
+        usedFallbackCount += 1;
+      }
+    }
+  }
+
+  return {
+    totalMissing: missingJobs.length,
+    translatedCount,
+    usedFallbackCount,
+  };
+}
+
+export async function getBpsUploadChannelStats(
+  db: typeof prisma = prisma
+): Promise<{
+  totalPublishedCount: number;
+  extensionPublishedCount: number;
+  playwrightOrOtherCount: number;
+}> {
+  const [totalPublishedCount, extensionPublishedCount] = await Promise.all([
+    db.bpsPublishJob.count({ where: { uploadStatus: "PUBLISHED" } }),
+    db.activityLog.count({
+      where: {
+        action: "UPLOAD_BPS_EXTENSION",
+        status: "SUCCESS",
+      },
+    }),
+  ]);
+
+  const cappedExtension = Math.min(extensionPublishedCount, totalPublishedCount);
+  return {
+    totalPublishedCount,
+    extensionPublishedCount: cappedExtension,
+    playwrightOrOtherCount: Math.max(0, totalPublishedCount - cappedExtension),
   };
 }

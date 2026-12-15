@@ -4,6 +4,9 @@ const syncBtn = document.getElementById("syncBtn");
 const loadQueueBtn = document.getElementById("loadQueueBtn");
 const openCreateTabBtn = document.getElementById("openCreateTabBtn");
 const queueSelect = document.getElementById("queueSelect");
+const slideSelectWrap = document.getElementById("slideSelectWrap");
+const slideSelect = document.getElementById("slideSelect");
+const duplicateWarn = document.getElementById("duplicateWarn");
 const includePublishedCheck = document.getElementById("includePublishedCheck");
 const ignoreCutoffCheck = document.getElementById("ignoreCutoffCheck");
 const fillOnlyBtn = document.getElementById("fillOnlyBtn");
@@ -234,6 +237,7 @@ loadQueueBtn.addEventListener("click", async () => {
     fillOnlyBtn.disabled = false;
     fillSubmitBtn.disabled = false;
     batchUploadBtn.disabled = false;
+    syncSlideSelector();
     void updateMediaPreview();
     setStatus(
       true,
@@ -249,6 +253,53 @@ loadQueueBtn.addEventListener("click", async () => {
   }
 });
 
+function syncSlideSelector() {
+  const item = loadedQueueItems.find((q) => q.jobId === queueSelect.value);
+  if (!item) {
+    if (slideSelectWrap) slideSelectWrap.style.display = "none";
+    if (duplicateWarn) duplicateWarn.style.display = "none";
+    return;
+  }
+
+  if (duplicateWarn) {
+    duplicateWarn.style.display = item.duplicateWarning ? "block" : "none";
+  }
+
+  const slides = Array.isArray(item.mediaSlides) ? item.mediaSlides : [];
+  if (slides.length > 1 && slideSelect && slideSelectWrap) {
+    slideSelect.innerHTML = "";
+    slides.forEach((s, idx) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `Slide ${idx + 1}${s.isPrimary ? " (Utama)" : ""} - ${s.fileName}`;
+      slideSelect.appendChild(opt);
+    });
+    slideSelect.value = item.primaryMediaFileId;
+    slideSelectWrap.style.display = "block";
+  } else if (slideSelectWrap) {
+    slideSelectWrap.style.display = "none";
+  }
+}
+
+function getSelectedMediaForItem(item) {
+  const slides = Array.isArray(item.mediaSlides) ? item.mediaSlides : [];
+  if (
+    slides.length > 1 &&
+    slideSelect &&
+    slideSelect.value &&
+    item.jobId === queueSelect.value
+  ) {
+    const chosen = slides.find((s) => s.id === slideSelect.value);
+    if (chosen) {
+      return { mediaFileId: chosen.id, fileName: chosen.fileName };
+    }
+  }
+  return {
+    mediaFileId: item.primaryMediaFileId,
+    fileName: item.primaryFileName,
+  };
+}
+
 async function updateMediaPreview() {
   const { appUrl, extToken } = getConfig();
   const item = loadedQueueItems.find((q) => q.jobId === queueSelect.value);
@@ -257,9 +308,11 @@ async function updateMediaPreview() {
     return;
   }
 
+  const chosenMedia = getSelectedMediaForItem(item);
+
   try {
     const res = await fetch(
-      `${appUrl}/api/bps-berita/extension-media/${encodeURIComponent(item.primaryMediaFileId)}`,
+      `${appUrl}/api/bps-berita/extension-media/${encodeURIComponent(chosenMedia.mediaFileId)}`,
       { headers: { "x-extension-token": extToken } }
     );
     if (!res.ok) {
@@ -273,7 +326,7 @@ async function updateMediaPreview() {
     previewObjectUrl = URL.createObjectURL(blob);
     mediaPreview.src = previewObjectUrl;
     const kb = Math.round(blob.size / 1024);
-    mediaPreviewMeta.textContent = `${item.primaryFileName} (${kb} KB) • ${item.category}`;
+    mediaPreviewMeta.textContent = `${chosenMedia.fileName} (${kb} KB) • ${item.category}`;
     mediaPreviewWrap.style.display = "flex";
   } catch {
     mediaPreviewWrap.style.display = "none";
@@ -281,13 +334,21 @@ async function updateMediaPreview() {
 }
 
 queueSelect.addEventListener("change", () => {
+  syncSlideSelector();
   void updateMediaPreview();
 });
 
+if (slideSelect) {
+  slideSelect.addEventListener("change", () => {
+    void updateMediaPreview();
+  });
+}
+
 async function uploadSingleItemToTab(activeTabId, item, autoSubmit) {
   const { appUrl, extToken } = getConfig();
+  const chosenMedia = getSelectedMediaForItem(item);
   const mediaRes = await fetch(
-    `${appUrl}/api/bps-berita/extension-media/${encodeURIComponent(item.primaryMediaFileId)}`,
+    `${appUrl}/api/bps-berita/extension-media/${encodeURIComponent(chosenMedia.mediaFileId)}`,
     { headers: { "x-extension-token": extToken } }
   );
 

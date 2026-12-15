@@ -53,6 +53,11 @@ interface BpsBeritaCheckPayload {
   latestDate: string | null;
   items: BpsBeritaRow[];
   candidatesAfterCutoff?: CandidateAfterCutoff[];
+  uploadStats?: {
+    totalPublishedCount: number;
+    extensionPublishedCount: number;
+    playwrightOrOtherCount: number;
+  };
   message: string;
   session: {
     hasSession: boolean;
@@ -327,7 +332,7 @@ export default function BpsBeritaPage() {
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <CheckCircle2 className="h-4 w-4 text-[#005B96]" strokeWidth={1.5} aria-hidden="true" />
-              <span>Sumber &amp; Sinkronisasi Terakhir</span>
+              <span>Sumber &amp; Statistik Upload</span>
             </div>
             <p className="mt-2 text-xl font-semibold text-foreground">
               {data?.sourceType === "EXTENSION"
@@ -341,9 +346,9 @@ export default function BpsBeritaPage() {
                     : "Belum Ada Data"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              {data?.checkedAt
-                ? `Dicek: ${formatIndoDate(data.checkedAt)}`
-                : "Menunggu pengecekan"}
+              Terbit: {data?.uploadStats?.totalPublishedCount ?? 0} (Ext:{" "}
+              {data?.uploadStats?.extensionPublishedCount ?? 0} &bull; PW:{" "}
+              {data?.uploadStats?.playwrightOrOtherCount ?? 0})
             </p>
           </div>
         </section>

@@ -103,10 +103,48 @@ export default function UploadQueuePage() {
   >("");
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
+  const [isTranslatingMissing, setIsTranslatingMissing] = useState(false);
   const [screenshotJob, setScreenshotJob] = useState<BpsPublishJobItem | null>(
     null
   );
   const [notice, setNotice] = useState<NoticeState | null>(null);
+
+  async function handleTranslateMissing() {
+    if (isTranslatingMissing) return;
+    setIsTranslatingMissing(true);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/upload-queue/translate-missing", {
+        method: "POST",
+      });
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ message: string }> | null;
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal menerjemahkan antrean kosong.",
+        });
+        return;
+      }
+      setNotice({ tone: "success", message: payload.data.message });
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat menerjemahkan antrean.",
+      });
+    } finally {
+      setIsTranslatingMissing(false);
+    }
+  }
 
   const fetchQueue = useCallback(async () => {
     try {
@@ -702,6 +740,29 @@ export default function UploadQueuePage() {
                 >
                   <Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                   <span>Upload Terpilih ({selectedCount})</span>
+                </Button>
+              )}
+              {readyOrFailedCount > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isTranslatingMissing}
+                  onClick={() => void handleTranslateMissing()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw
+                    className={
+                      isTranslatingMissing ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"
+                    }
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isTranslatingMissing
+                      ? "Menerjemahkan..."
+                      : "Terjemahkan Kosong"}
+                  </span>
                 </Button>
               )}
               {readyOrFailedCount > 0 && (

@@ -127,7 +127,8 @@
       };
     }
 
-    setInputValue(judulInd, payload.title || "");
+    var safeTitle = String(payload.title || "").trim().slice(0, 255);
+    setInputValue(judulInd, safeTitle);
     fillQuillSection("#rincian_ind", "#rincian_ind_get", payload.content || "");
 
     var engTab = document.querySelector("#nav-eng-tab");
@@ -137,7 +138,10 @@
     }
 
     var judulEng = document.querySelector("#judul_eng_get");
-    setInputValue(judulEng, payload.titleEn || payload.title || "");
+    var safeTitleEn = String(payload.titleEn || payload.title || "")
+      .trim()
+      .slice(0, 255);
+    setInputValue(judulEng, safeTitleEn);
     fillQuillSection(
       "#rincian_eng",
       "#rincian_eng_get",
@@ -146,7 +150,11 @@
 
     var tagsInput = document.querySelector("#tags");
     if (tagsInput && payload.tags) {
-      setInputValue(tagsInput, payload.tags);
+      var safeTags = String(payload.tags)
+        .trim()
+        .slice(0, 100)
+        .replace(/,\s*$/, "");
+      setInputValue(tagsInput, safeTags);
     }
 
     if (!payload.autoSubmit) {
