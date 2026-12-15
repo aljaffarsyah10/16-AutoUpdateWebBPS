@@ -273,3 +273,18 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
   - Pastikan `content-create.js` memotong aman judul (`<= 255` karakter) dan tags (`<= 100` karakter, tanpa koma menggantung di akhir) agar tidak ditolak validasi `berita-create.js`.
 - [x] **Ringkasan Statistik Upload Extension vs Playwright di `/bps-berita` & `/dashboard`**
   - Tampilkan jumlah berita yang berhasil diunggah lewat Extension maupun Playwright serta tautan cepat ke log `UPLOAD_BPS_EXTENSION` di `/logs`.
+
+---
+
+## 11. Otomatisasi Lanjutan Extension, Pelaporan & Kualitas Redaksi
+
+- [ ] **Auto-Sync Snapshot `/berita` Otomatis saat Tab Web BPS Terbuka (`extension/`)**
+  - Tambahkan mekanisme sinkronisasi otomatis ringan di `extension/` (misal via `content-berita.js` atau `chrome.alarms` di `background.js` dengan cooldown/throttle) agar saat user membuka `https://web-be.apps.bps.go.id/berita`, 3 berita terbaru langsung tersinkron ke app lokal tanpa perlu membuka popup dan klik manual setiap saat.
+- [ ] **Penanganan Error Sesi & Retry Aman pada Batch Upload Extension**
+  - Deteksi jika tab `/berita/create` ter-redirect ke halaman login atau mengalami timeout/validasi gagal di tengah batch, lalu hentikan batch dengan status informatif serta sediakan tombol **Lanjutkan / Retry Item Gagal** di popup extension.
+- [ ] **Export Laporan Publikasi Bulanan (CSV / Excel) di `/upload-queue`**
+  - Tambahkan endpoint & tombol export di `/upload-queue` untuk mengunduh rekap berita berstatus `PUBLISHED` berdasarkan bulan/tahun (kolom: `newsDate`, `category`, `editedTitleId`, `editedTitleEn`, `bpsUrl`, `uploadedAt`, metode `Extension`/`Playwright`) untuk pelaporan kinerja kehumasan BPS.
+- [ ] **Template & Preset Redaksi Resmi BPS di Kurator (`/upload-queue` & `caption-parser.ts`)**
+  - Sediakan preset kalimat pembuka/penutup standar berita BPS Sitaro (misal info kontak resmi/tautan rilis) di `ArticleCuratorDrawer.tsx` agar editor dapat menyisipkan atau merapikan struktur paragraf ID/EN dengan satu klik.
+- [ ] **Tautan Cepat Log Extension & Widget Ringkasan Tahap 2 di `/dashboard` & `/bps-berita`**
+  - Pastikan kartu statistik di `/bps-berita` dan `/dashboard` memiliki tautan langsung ke `/logs` (filter `UPLOAD_BPS_EXTENSION` / `SYNC_BPS_BERITA_EXTENSION`) serta `/upload-queue` untuk pemantauan alur publikasi dari satu layar.
