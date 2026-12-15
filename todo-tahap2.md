@@ -288,3 +288,18 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
   - Sediakan preset kalimat pembuka/penutup standar berita BPS Sitaro (misal info kontak resmi/tautan rilis) di `ArticleCuratorDrawer.tsx` agar editor dapat menyisipkan atau merapikan struktur paragraf ID/EN dengan satu klik.
 - [ ] **Tautan Cepat Log Extension & Widget Ringkasan Tahap 2 di `/dashboard` & `/bps-berita`**
   - Pastikan kartu statistik di `/bps-berita` dan `/dashboard` memiliki tautan langsung ke `/logs` (filter `UPLOAD_BPS_EXTENSION` / `SYNC_BPS_BERITA_EXTENSION`) serta `/upload-queue` untuk pemantauan alur publikasi dari satu layar.
+
+---
+
+## 12. Pengawasan Kualitas Gambar, Glosarium BPS & Sinkronisasi Dua Arah
+
+- [ ] **Pratinjau Kompresi Gambar (`.jpg <= 149 KB`) & Pilih Slide Default di `ArticleCuratorDrawer`**
+  - Tampilkan estimasi ukuran hasil kompresi JPEG (`<= 149 KB`) serta resolusi gambar utama langsung di `ArticleCuratorDrawer.tsx`, lengkap dengan pemilih slide default untuk post `CAROUSEL` agar operator tahu persis gambar yang akan masuk ke Web BPS sebelum klik Approve.
+- [ ] **Glosarium Istilah Statistik Baku BPS (ID -> EN) di `src/lib/services/translator.ts`**
+  - Tambahkan daftar padanan istilah resmi BPS (misalnya *Indeks Harga Konsumen / Consumer Price Index*, *Inflasi*, *Produk Domestik Regional Bruto*, *Kabupaten Kepulauan Sitaro*) sebagai pra/pasca-proses atau prompt context di `translator.ts` agar terjemahan bahasa Inggris konsisten dengan standar publikasi BPS.
+- [ ] **Sinkronisasi Dua Arah `bpsNewsId` & `bpsUrl` dari Snapshot `/berita` ke `UploadJob`**
+  - Saat `bps-berita-snapshot.json` diperbarui dari Web BPS, cocokkan entri `/berita` terbaru terhadap `UploadJob` lokal (berdasarkan kemiripan judul & tanggal `newsDate`) untuk mengisi atau memverifikasi `bpsNewsId`/`bpsUrl` dan status `PUBLISHED` secara otomatis.
+- [ ] **Filter Bulan `newsDate` & Aksi Bulk "Skip / Arsipkan" Konten Non-Berita di `/upload-queue`**
+  - Tambahkan filter bulan/tahun berdasarkan `newsDate` di `/upload-queue` serta aksi centang massal **"Tandai Di-skip (Bukan Berita)"** untuk menyaring konten IG seperti ucapan hari besar atau poster tanpa narasi agar antrean kurasi tetap bersih.
+- [ ] **Checklist Kelayakan Pra-Publish Otomatis pada Kartu & Drawer `/upload-queue`**
+  - Tambahkan indikator skor/checklist kelayakan otomatis (judul ID/EN terisi & `<= 255` karakter, isi berita minimal 2 paragraf, `tags <= 100` karakter, tanggal & gambar valid) untuk mencegah item setengah jadi masuk ke status `APPROVED`.
