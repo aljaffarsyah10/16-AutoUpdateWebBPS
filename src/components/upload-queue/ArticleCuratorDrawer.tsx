@@ -222,7 +222,7 @@ export function ArticleCuratorDrawer({
       });
       const payload = (await response.json().catch(() => null)) as {
         success?: boolean;
-        data?: { titleEn?: string; contentEn?: string };
+        data?: { titleEn?: string; contentEn?: string; provider?: string };
         error?: { message?: string };
       } | null;
 
@@ -238,6 +238,13 @@ export function ArticleCuratorDrawer({
 
       setValue("editedTitleEn", payload.data.titleEn, { shouldDirty: true });
       setValue("editedContentEn", payload.data.contentEn, { shouldDirty: true });
+      if (payload.data.provider === "offline_fallback") {
+        setActionError({
+          jobId: job.id,
+          message:
+            "Terjemahan memakai kamus offline (API publik 429). Tinjau teks English atau isi GEMINI_API_KEY / OPENAI_API_KEY di Pengaturan.",
+        });
+      }
     } catch {
       setActionError({
         jobId: job.id,

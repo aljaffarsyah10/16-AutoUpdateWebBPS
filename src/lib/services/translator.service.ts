@@ -1,3 +1,5 @@
+import { getSetting } from "@/lib/services/settings.service";
+
 export interface TranslateArticleInput {
   title: string;
   content: string;
@@ -14,6 +16,7 @@ export interface TranslateArticleResult {
 export interface TranslatorDeps {
   fetchFn?: typeof fetch;
   env?: NodeJS.ProcessEnv;
+  getSettingFn?: (key: string, defaultValue?: string) => Promise<string>;
 }
 
 async function translateViaOpenAi(
@@ -259,6 +262,7 @@ export async function translateIdToEn(
 ): Promise<TranslateArticleResult> {
   const fetchFn = deps?.fetchFn ?? fetch;
   const env = deps?.env ?? process.env;
+  const readSetting = deps?.getSettingFn ?? getSetting;
 
   const title = input.title.trim();
   const content = input.content.trim();
@@ -269,7 +273,9 @@ export async function translateIdToEn(
     };
   }
 
-  const openaiKey = env.OPENAI_API_KEY?.trim();
+  const openaiKey =
+    env.OPENAI_API_KEY?.trim() ||
+    (await readSetting("openai_api_key", "").catch(() => "")).trim();
   if (openaiKey) {
     try {
       const result = await translateViaOpenAi(
@@ -295,7 +301,9 @@ export async function translateIdToEn(
     }
   }
 
-  const geminiKey = env.GEMINI_API_KEY?.trim();
+  const geminiKey =
+    env.GEMINI_API_KEY?.trim() ||
+    (await readSetting("gemini_api_key", "").catch(() => "")).trim();
   if (geminiKey) {
     try {
       const result = await translateViaGemini(

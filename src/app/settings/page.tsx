@@ -38,6 +38,8 @@ interface SecretFlags {
   hasBpsPassword: boolean;
   hasBpsApiToken: boolean;
   hasIgSessionCookie: boolean;
+  hasGeminiApiKey?: boolean;
+  hasOpenAiApiKey?: boolean;
 }
 
 interface SettingsGetPayload {
@@ -87,6 +89,8 @@ export default function SettingsPage() {
   const [bpsPasswordInput, setBpsPasswordInput] = useState("");
   const [bpsApiTokenInput, setBpsApiTokenInput] = useState("");
   const [igSessionCookieInput, setIgSessionCookieInput] = useState("");
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState("");
+  const [openaiApiKeyInput, setOpenaiApiKeyInput] = useState("");
 
   const [isLoading, setIsLoading] = useState(true);
   const [isForbidden, setIsForbidden] = useState(false);
@@ -193,6 +197,12 @@ export default function SettingsPage() {
             : {}),
           ...(igSessionCookieInput.trim()
             ? { ig_session_cookie: igSessionCookieInput.trim() }
+            : {}),
+          ...(geminiApiKeyInput.trim()
+            ? { gemini_api_key: geminiApiKeyInput.trim() }
+            : {}),
+          ...(openaiApiKeyInput.trim()
+            ? { openai_api_key: openaiApiKeyInput.trim() }
             : {}),
         }),
       });
@@ -917,6 +927,71 @@ export default function SettingsPage() {
                 Contoh: <span className="font-mono">0 */6 * * *</span> (setiap 6 jam) atau{" "}
                 <span className="font-mono">0 8,16 * * *</span> (pukul 08:00 dan 16:00).
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <div className="w-full space-y-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Kunci API Terjemahan Otomatis (ID &rarr; EN)
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Opsional namun disarankan bila layanan terjemahan gratis terkena limit (HTTP 429). Tersimpan terenkripsi AES-256-GCM.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="gemini_api_key" className="text-xs font-medium text-foreground">
+                        Gemini API Key
+                      </label>
+                      {secrets.hasGeminiApiKey && (
+                        <span className="inline-flex items-center gap-1 rounded border border-status-success-border bg-status-success-bg px-2 py-0.5 text-[11px] text-status-success">
+                          <Lock className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                          <span>Tersimpan</span>
+                        </span>
+                      )}
+                    </div>
+                    <Input
+                      id="gemini_api_key"
+                      type="password"
+                      value={geminiApiKeyInput}
+                      onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                      disabled={isLoading}
+                      placeholder={
+                        secrets.hasGeminiApiKey
+                          ? "Kosongkan jika tidak ingin mengubah"
+                          : "AIza..."
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="openai_api_key" className="text-xs font-medium text-foreground">
+                        OpenAI API Key
+                      </label>
+                      {secrets.hasOpenAiApiKey && (
+                        <span className="inline-flex items-center gap-1 rounded border border-status-success-border bg-status-success-bg px-2 py-0.5 text-[11px] text-status-success">
+                          <Lock className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                          <span>Tersimpan</span>
+                        </span>
+                      )}
+                    </div>
+                    <Input
+                      id="openai_api_key"
+                      type="password"
+                      value={openaiApiKeyInput}
+                      onChange={(e) => setOpenaiApiKeyInput(e.target.value)}
+                      disabled={isLoading}
+                      placeholder={
+                        secrets.hasOpenAiApiKey
+                          ? "Kosongkan jika tidak ingin mengubah"
+                          : "sk-..."
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">

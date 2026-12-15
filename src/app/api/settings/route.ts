@@ -58,6 +58,8 @@ const SettingsUpdateSchema = z.object({
   bps_password: z.string().optional(),
   bps_api_token: z.string().optional(),
   ig_session_cookie: z.string().optional(),
+  gemini_api_key: z.string().optional(),
+  openai_api_key: z.string().optional(),
 });
 
 function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
@@ -100,6 +102,8 @@ function buildSettingsResponse(rows: Array<{ key: string; value: string }>) {
       hasBpsPassword: Boolean(map.get("bps_password")),
       hasBpsApiToken: Boolean(map.get("bps_api_token")),
       hasIgSessionCookie: Boolean(map.get("ig_session_cookie")),
+      hasGeminiApiKey: Boolean(map.get("gemini_api_key")),
+      hasOpenAiApiKey: Boolean(map.get("openai_api_key")),
     },
   };
 }
@@ -176,6 +180,8 @@ export async function PUT(request: Request) {
       { key: "bps_password", raw: data.bps_password },
       { key: "bps_api_token", raw: data.bps_api_token },
       { key: "ig_session_cookie", raw: data.ig_session_cookie },
+      { key: "gemini_api_key", raw: data.gemini_api_key },
+      { key: "openai_api_key", raw: data.openai_api_key },
     ];
 
     await prisma.$transaction(async (tx) => {

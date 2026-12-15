@@ -2,6 +2,7 @@ const appUrlInput = document.getElementById("appUrl");
 const extTokenInput = document.getElementById("extToken");
 const syncBtn = document.getElementById("syncBtn");
 const loadQueueBtn = document.getElementById("loadQueueBtn");
+const openCreateTabBtn = document.getElementById("openCreateTabBtn");
 const queueSelect = document.getElementById("queueSelect");
 const includePublishedCheck = document.getElementById("includePublishedCheck");
 const ignoreCutoffCheck = document.getElementById("ignoreCutoffCheck");
@@ -39,10 +40,43 @@ function getConfig() {
   return { appUrl, extToken };
 }
 
-chrome.storage.local.get(["appUrl", "extToken"], (saved) => {
-  appUrlInput.value = saved.appUrl || "http://localhost:3000";
-  extTokenInput.value = saved.extToken || "";
-});
+chrome.storage.local.get(
+  ["appUrl", "extToken", "includePublished", "ignoreCutoff"],
+  (saved) => {
+    appUrlInput.value = saved.appUrl || "http://localhost:3000";
+    extTokenInput.value = saved.extToken || "";
+    if (includePublishedCheck) {
+      includePublishedCheck.checked = Boolean(saved.includePublished);
+    }
+    if (ignoreCutoffCheck) {
+      ignoreCutoffCheck.checked = Boolean(saved.ignoreCutoff);
+    }
+  }
+);
+
+if (includePublishedCheck) {
+  includePublishedCheck.addEventListener("change", () => {
+    chrome.storage.local.set({
+      includePublished: includePublishedCheck.checked,
+    });
+  });
+}
+
+if (ignoreCutoffCheck) {
+  ignoreCutoffCheck.addEventListener("change", () => {
+    chrome.storage.local.set({
+      ignoreCutoff: ignoreCutoffCheck.checked,
+    });
+  });
+}
+
+if (openCreateTabBtn) {
+  openCreateTabBtn.addEventListener("click", () => {
+    chrome.tabs.create({
+      url: "https://web-be.apps.bps.go.id/berita/create",
+    });
+  });
+}
 
 syncBtn.addEventListener("click", async () => {
   const { appUrl, extToken } = getConfig();

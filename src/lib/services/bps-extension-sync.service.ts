@@ -330,6 +330,10 @@ export async function getExtensionUploadQueue(
   const cutoffDate = input.ignoreCutoff ? null : (snapshot?.latestDate ?? null);
   const translateFn = deps?.translateFn ?? translateIdToEn;
 
+  if (!deps?.db) {
+    await backfillMissingJobNewsDates(db).catch(() => 0);
+  }
+
   const statuses: Array<
     "READY_FOR_REVIEW" | "QUEUED_FOR_UPLOAD" | "FAILED_UPLOAD" | "PUBLISHED"
   > = ["READY_FOR_REVIEW", "QUEUED_FOR_UPLOAD", "FAILED_UPLOAD"];
@@ -569,5 +573,76 @@ export async function handleExtensionUploadResult(
   return {
     status: 200,
     message: "Status hasil upload dari extension berhasil disimpan.",
+  };
+}
+
+export async function backfillMissingJobNewsDates(
+  db: typeof prisma = prisma
+): Promise<number> {
+  const nullJobs = await db.bpsPublishJob.findMany({
+    where: { newsDate: null },
+    select: {
+      id: true,
+      igPost: { select: { publishedAt: true } },
+    },
+    take: 200,
+  });
+
+  let updatedCount = 0;
+  for (const job of nullJobs) {
+    if (!job.igPost?.publishedAt) continue;
+    await db.bpsPublishJob.update({
+      where: { id: job.id },
+      data: { newsDate: job.igPost.publishedAt },
+    });
+    updatedCount += 1;
+  }
+  return updatedCount;
+}
+
+export async function resetJobToReadyForReview(
+  jobId: string,
+  db: typeof prisma = prisma
+): Promise<
+  | { status: 200; message: string }
+  | { status: 404; code: string; message: string }
+> {
+  const existing = await db.bpsPublishJob.findUnique({
+    where: { id: jobId },
+    select: { id: true, uploadStatus: true },
+  });
+  if (!existing) {
+    return {
+      status: 404,
+      code: "NOT_FOUND",
+      message: "Job tidak ditemukan.",
+    };
+  }
+
+  await db.bpsPublishJob.update({
+    where: { id: jobId },
+    data: {
+      uploadStatus: "READY_FOR_REVIEW",
+      errorMessage: null,
+      errorScreenshotPath: null,
+    },
+  });
+
+  await db.activityLog.create({
+    data: {
+      stage: "STAGE_2",
+      action: "RESET_TO_REVIEW",
+      status: "INFO",
+      message: `Job ${jobId} (sebelumnya ${existing.uploadStatus}) dikembalikan ke READY_FOR_REVIEW.`,
+      metadataJson: JSON.stringify({
+        jobId,
+        previousStatus: existing.uploadStatus,
+      }),
+    },
+  });
+
+  return {
+    status: 200,
+    message: "Konten dikembalikan ke status Perlu Review.",
   };
 }

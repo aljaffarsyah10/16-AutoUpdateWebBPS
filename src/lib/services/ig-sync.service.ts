@@ -611,7 +611,11 @@ export class IgSyncService {
         },
       });
 
-      await this.ensurePublishJobForPost(post.id, fetched.captionRaw);
+      await this.ensurePublishJobForPost(
+        post.id,
+        fetched.captionRaw,
+        fetched.publishedAt
+      );
       return "downloaded";
     } catch (error) {
       const errorMessage =
@@ -787,7 +791,8 @@ export class IgSyncService {
 
   private async ensurePublishJobForPost(
     igPostDbId: string,
-    captionRaw: string
+    captionRaw: string,
+    publishedAt?: Date
   ): Promise<void> {
     const existingJob = await this.db.bpsPublishJob.findUnique({
       where: { igPostId: igPostDbId },
@@ -818,6 +823,7 @@ export class IgSyncService {
         editedTitle: parsed.title,
         editedContent: parsed.content,
         tags: parsed.tags || null,
+        newsDate: publishedAt ?? null,
         category,
         uploadStatus:
           publishMode === "FULL_AUTO"

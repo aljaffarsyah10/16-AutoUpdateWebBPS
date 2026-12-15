@@ -158,6 +158,26 @@
       };
     }
 
+    var hiddenInd = document.querySelector("#rincian_ind_get");
+    var hiddenEng = document.querySelector("#rincian_eng_get");
+    var fotoCheck = document.querySelector("input#foto");
+    if (
+      !hiddenInd ||
+      !hiddenInd.value.trim() ||
+      !hiddenEng ||
+      !hiddenEng.value.trim() ||
+      !fotoCheck ||
+      !fotoCheck.files ||
+      fotoCheck.files.length === 0
+    ) {
+      return {
+        ok: false,
+        submitted: false,
+        message:
+          "Validasi pra-simpan gagal: pastikan rincian Indonesia/English dan file foto sudah terisi.",
+      };
+    }
+
     var simpanBtn = document.querySelector("button#simpan");
     if (!simpanBtn) {
       return {

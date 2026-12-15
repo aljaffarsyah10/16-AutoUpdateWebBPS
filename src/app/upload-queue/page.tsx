@@ -401,6 +401,39 @@ export default function UploadQueuePage() {
     }
   }
 
+  async function handleResetToReview(jobId: string) {
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/upload-queue/${jobId}/reset-review`, {
+        method: "POST",
+      });
+      if (response.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      const payload = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<{ message: string }> | null;
+      if (!response.ok || !payload?.success) {
+        setNotice({
+          tone: "error",
+          message:
+            payload && !payload.success
+              ? payload.error.message
+              : "Gagal mengembalikan status konten.",
+        });
+        return;
+      }
+      setNotice({ tone: "success", message: payload.data.message });
+      await fetchQueue();
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "Gagal terhubung ke server saat mereset status konten.",
+      });
+    }
+  }
+
   async function handleUploadNow(jobId: string) {
     if (uploadingJobId) return;
     setUploadingJobId(jobId);
@@ -952,6 +985,20 @@ export default function UploadQueuePage() {
                                 aria-hidden="true"
                               />
                               <span>{isRetrying ? "Mengulang..." : "Retry"}</span>
+                            </Button>
+                          )}
+                          {(job.uploadStatus === "PUBLISHED" ||
+                            job.uploadStatus === "SKIPPED") && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleResetToReview(job.id)}
+                              className="gap-1.5"
+                              title="Kembalikan ke status Perlu Review agar bisa diantrekan ulang"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              <span>Siap Tinjau</span>
                             </Button>
                           )}
                           <Button

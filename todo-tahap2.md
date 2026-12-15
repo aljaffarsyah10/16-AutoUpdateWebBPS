@@ -235,26 +235,26 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
 ## 9. Perbaikan Tahap 2 (Stabilitas Antrean, Terjemahan & Extension)
 
 ### 9.1 Pengisian `newsDate` & Reset Status Antrean (`/upload-queue`)
-- [ ] **Isi `newsDate` otomatis saat `IgSyncService` membuat `BpsPublishJob` & backfill data lama**
+- [x] **Isi `newsDate` otomatis saat `IgSyncService` membuat `BpsPublishJob` & backfill data lama**
   - Saat ini beberapa record `BpsPublishJob` lama memiliki `newsDate: null`, sehingga pengurutan dan tampilan tanggal berita bergantung pada fallback `igPost.publishedAt`.
   - Pastikan `IgSyncService` selalu mengisi `newsDate: fetched.publishedAt` untuk job baru dan sediakan backfill/sinkronisasi untuk job yang `newsDate`-nya masih `null`.
-- [ ] **Tambahkan tombol "Kembalikan ke Siap Tinjau" (`READY_FOR_REVIEW`) pada job `PUBLISHED` / `SKIPPED` di `/upload-queue`**
+- [x] **Tambahkan tombol "Kembalikan ke Siap Tinjau" (`READY_FOR_REVIEW`) pada job `PUBLISHED` / `SKIPPED` di `/upload-queue`**
   - Memudahkan operator mengantrekan ulang konten yang sebelumnya sempat ditandai `PUBLISHED` atau `SKIPPED` saat uji coba tanpa perlu mengubah database secara manual.
 
 ### 9.2 Konfigurasi API Terjemahan dari UI `/settings` & Indikator Fallback
-- [ ] **Tambahkan pengaturan `GEMINI_API_KEY` / `OPENAI_API_KEY` terenkripsi di `/settings`**
+- [x] **Tambahkan pengaturan `GEMINI_API_KEY` / `OPENAI_API_KEY` terenkripsi di `/settings`**
   - Karena layanan gratis (`translate.googleapis.com` & `MyMemory`) sering terkena batas `HTTP 429`, sediakan kolom input API key terenkripsi di `/settings` (dibaca oleh `translator.service.ts` selain `.env`) agar terjemahan AI `ID → EN` dapat diaktifkan langsung dari UI.
-- [ ] **Tampilkan indikator provider terjemahan di `ArticleCuratorDrawer` & `/upload-queue`**
+- [x] **Tampilkan indikator provider terjemahan di `ArticleCuratorDrawer` & `/upload-queue`**
   - Tampilkan pemberitahuan jelas jika hasil auto-translate memakai `offline_fallback` agar operator tahu draf English perlu ditinjau sebelum diunggah ke Web BPS.
 
 ### 9.3 Keandalan & UX Browser Extension (`extension/`)
-- [ ] **Simpan preferensi filter checkbox popup (`includePublished`, `ignoreCutoff`) di `chrome.storage.local`**
+- [x] **Simpan preferensi filter checkbox popup (`includePublished`, `ignoreCutoff`) di `chrome.storage.local`**
   - Agar pilihan filter operator tetap tersimpan saat popup extension dibuka kembali.
-- [ ] **Tambahkan tombol "Buka `/berita/create`" & validasi pra-klik `#simpan` di `extension/`**
+- [x] **Tambahkan tombol "Buka `/berita/create`" & validasi pra-klik `#simpan` di `extension/`**
   - Sediakan tombol pintas untuk membuka tab `https://web-be.apps.bps.go.id/berita/create` langsung dari popup jika operator belum membukanya.
   - Pastikan `content-create.js` memverifikasi bahwa `#rincian_ind_get`, `#rincian_eng_get`, dan `#foto.files.length > 0` benar-benar terisi sebelum mengklik `button#simpan`.
 
 ### 9.4 Verifikasi & Pengujian
-- [ ] **Unit test untuk pengisian `newsDate`, reset status ke `READY_FOR_REVIEW`, dan pembacaan API key translator dari `SystemSetting`**
+- [x] **Unit test untuk pengisian `newsDate`, reset status ke `READY_FOR_REVIEW`, dan pembacaan API key translator dari `SystemSetting`**
 - [ ] **Uji End-to-End langsung ke `https://web-be.apps.bps.go.id/berita/create` via Browser Extension**
   - Uji 1 konten nyata (mode `Isi Form Saja` lalu `Isi & Simpan`), pastikan gambar `.jpg <= 149 KB` terunggah, status berubah menjadi `PUBLISHED`, dan tabel `/bps-berita` terupdate.
