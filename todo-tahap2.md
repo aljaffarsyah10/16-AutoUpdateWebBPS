@@ -303,3 +303,18 @@ Karena `latestDate` dari tabel `https://web-be.apps.bps.go.id/berita` sudah dipe
   - Tambahkan filter bulan/tahun berdasarkan `newsDate` di `/upload-queue` serta aksi centang massal **"Tandai Di-skip (Bukan Berita)"** untuk menyaring konten IG seperti ucapan hari besar atau poster tanpa narasi agar antrean kurasi tetap bersih.
 - [ ] **Checklist Kelayakan Pra-Publish Otomatis pada Kartu & Drawer `/upload-queue`**
   - Tambahkan indikator skor/checklist kelayakan otomatis (judul ID/EN terisi & `<= 255` karakter, isi berita minimal 2 paragraf, `tags <= 100` karakter, tanggal & gambar valid) untuk mencegah item setengah jadi masuk ke status `APPROVED`.
+
+---
+
+## 13. Keandalan Pipeline, Pengaturan Lanjutan & Diagnostik Extension
+
+- [ ] **Tombol "Uji API Key Terjemahan" di `/settings`**
+  - Sediakan tombol uji koneksi langsung untuk `GEMINI_API_KEY` dan `OPENAI_API_KEY` di halaman `/settings` menggunakan contoh kalimat singkat BPS agar operator dapat memastikan kuota dan kunci API aktif sebelum menjalankan batch translate di `/upload-queue`.
+- [ ] **Ekstraksi Hashtag ke `tags` & Pembersihan Tautan Resmi di `caption-parser.ts`**
+  - Tingkatkan `src/lib/services/caption-parser.ts` untuk memisahkan hashtag relevan menjadi `tags` bersih (`<= 100` karakter, tanpa `#` atau koma menggantung) serta merapikan tautan `bps.go.id` agar tidak mengganggu alur paragraf berita.
+- [ ] **Pembersihan Massal Item `SKIPPED` / `FAILED` & Metadata Kurasi di `/upload-queue`**
+  - Tambahkan aksi pembersihan/arsip massal untuk item berstatus `SKIPPED` atau `FAILED` serta tampilkan ringkasan waktu terakhir diedit/diterjemahkan pada `ArticleCuratorDrawer.tsx`.
+- [ ] **Mode Debug Payload & Validasi Ukuran Foto di Popup Extension (`extension/`)**
+  - Tambahkan ringkasan diagnostik pra-submit (panjang judul, panjang tags, tanggal, kategori, dan ukuran file `.jpg`) di `popup.js` / `content-create.js` agar operator dapat memverifikasi payload sebelum menekan `#simpan`.
+- [ ] **Indikator Status Server Lokal & Jumlah Antrean Siap Upload di `extension/popup.html`**
+  - Tampilkan badge status koneksi ke aplikasi lokal (`localhost:3000` atau URL kustom) dan jumlah item `APPROVED` secara otomatis saat popup extension dibuka.
